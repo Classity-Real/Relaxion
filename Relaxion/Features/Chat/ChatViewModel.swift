@@ -76,7 +76,8 @@ final class ChatViewModel: ObservableObject {
     func stop() {
         runTask?.cancel()
         runTask = nil
-        updateAssistantTurn(id: lastAssistantID) { turn in
+        guard let id = lastAssistantID else { return }
+        updateAssistantTurn(id: id) { turn in
             turn.finishedAt = Date()
         }
         persist()
