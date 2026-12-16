@@ -3,82 +3,123 @@ import Foundation
 
 @MainActor
 final class ChatViewModel: ObservableObject {
-    @Published private(set) var messages: [SessionMessage] = []
-    @Published private(set) var isLoading = false
+    @Published private(set) var session: AgentSession
     @Published var draft = ""
     @Published var errorMessage: String?
 
-    let session: Session
-    private let service: OpenCodeService
-    private let eventStream: SessionEventStream
+    private let environment: AppEnvironment
+    private var runTask: Task<Void, Never>?
 
-    init(session: Session, connection: ServerConnection) {
+    init(session: AgentSession, environment: AppEnvironment) {
         self.session = session
-        service = OpenCodeService(connection: connection)
-        eventStream = SessionEventStream(connection: connection, sessionID: session.id)
+        self.environment = environment
     }
 
-    var isAgentBusy: Bool {
-        if case .assistant(let m) = messages.last, m.isStreaming { return true }
-        return false
-    }
+    var isBusy: Bool { session.isBusy }
 
-    func onAppear() {
-        eventStream.start()
-        Task { await load() }
-        observeStream()
-    }
-
-    func onDisappear() {
-        eventStream.stop()
-    }
-
-    func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            let page = try await service.listMessages(sessionID: session.id)
-            messages = page.data
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func send() async {
+    func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !isBusy else { return }
         draft = ""
-        // Optimistic append so the bubble appears instantly; the real
-        // server-confirmed copy arrives moments later over the event
-        // stream and `load()` reconciles it.
-        messages.append(.user(.init(id: MessageID(rawValue: "pending-\(UUID().uuidString)"), text: text, time: .init(created: Date().timeIntervalSince1970, updated: Date().timeIntervalSince1970, busy: nil, idle: nil, viewed: nil, archived: nil))))
-        do {
-            try await service.sendPrompt(sessionID: session.id, text: text)
-        } catch {
-            errorMessage = error.localizedDescription
+
+        session.turns.append(.user(.init(id: UUID(), text: text, createdAt: Date())))
+        persist()
+
+        guard let engine = environment.makeEngine(model: session.model) else {
+            errorMessage = "No OpenCode account connected."
+            return
         }
-    }
 
-    func interrupt() async {
-        do {
-            try await service.interrupt(sessionID: session.id)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
+        let assistantID = UUID()
+        session.turns.append(.assistant(.init(id: assistantID, parts: [], createdAt: Date())))
+        persist()
 
-    private var cancellables: Set<AnyCancellable> = []
+        let historySnapshot = session.turns
+        let repo = session.repo
 
-    private func observeStream() {
-        eventStream.$lastSignal
-            .compactMap { $0 }
-            .sink { [weak self] _ in
-                // Any signal is cheap enough to just reconcile the tail
-                // from the server rather than patch individual parts —
-                // opencode's event payloads are summarized, not full
-                // message bodies, so a re-fetch is the source of truth.
-                Task { await self?.load() }
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            var streamedText = ""
+
+            let (parts, error) = await engine.run(
+                history: historySnapshot,
+                repo: repo,
+                onTextDelta: { [weak self] delta in
+                    guard let self else { return }
+                    streamedText += delta
+                    self.updateAssistantTurn(id: assistantID) { turn in
+                        turn.parts = Self.mergingTextDelta(into: turn.parts, fullText: streamedText)
+                    }
+                },
+                onToolCall: { [weak self] call in
+                    guard let self else { return }
+                    self.updateAssistantTurn(id: assistantID) { turn in
+                        turn.parts = Self.upserting(call, into: turn.parts)
+                    }
+                }
+            )
+
+            self.updateAssistantTurn(id: assistantID) { turn in
+                // `parts` already reflects every streamed delta and tool
+                // call via the callbacks above; `run`'s own `parts`
+                // return value is the authoritative final content
+                // (it also replays history consistently), so prefer it
+                // when non-empty.
+                if !parts.isEmpty { turn.parts = parts }
+                turn.finishedAt = Date()
+                turn.error = error
             }
-            .store(in: &cancellables)
+            self.persist()
+        }
+    }
+
+    func stop() {
+        runTask?.cancel()
+        runTask = nil
+        updateAssistantTurn(id: lastAssistantID) { turn in
+            turn.finishedAt = Date()
+        }
+        persist()
+    }
+
+    private var lastAssistantID: UUID? {
+        if case .assistant(let t) = session.turns.last { return t.id }
+        return nil
+    }
+
+    private func updateAssistantTurn(id: UUID, _ mutate: (inout ChatTurn.AssistantTurn) -> Void) {
+        guard let index = session.turns.firstIndex(where: { $0.id == id }) else { return }
+        guard case .assistant(var turn) = session.turns[index] else { return }
+        mutate(&turn)
+        session.turns[index] = .assistant(turn)
+    }
+
+    private func persist() {
+        environment.sessions.update(session)
+    }
+
+    /// Keeps a single trailing `.text` part up to date as deltas stream
+    /// in, rather than appending a new part per delta.
+    private static func mergingTextDelta(into parts: [TurnPart], fullText: String) -> [TurnPart] {
+        var parts = parts
+        if case .text = parts.last {
+            parts[parts.count - 1] = .text(fullText)
+        } else {
+            parts.append(.text(fullText))
+        }
+        return parts
+    }
+
+    private static func upserting(_ call: TurnPart.ToolCall, into parts: [TurnPart]) -> [TurnPart] {
+        var parts = parts
+        if let index = parts.firstIndex(where: {
+            if case .toolCall(let existing) = $0 { return existing.id == call.id }
+            return false
+        }) {
+            parts[index] = .toolCall(call)
+        } else {
+            parts.append(.toolCall(call))
+        }
+        return parts
     }
 }

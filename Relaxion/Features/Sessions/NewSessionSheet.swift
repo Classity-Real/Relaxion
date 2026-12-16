@@ -1,0 +1,114 @@
+import SwiftUI
+
+/// Picking a model and (optionally) a repo before a session exists, so
+/// `AgentSession.model` never has to fall back to a guessed id — the list
+/// always comes from `OpenCodeZenClient.listModels()`.
+struct NewSessionSheet: View {
+    @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.dismiss) private var dismiss
+    let onCreate: (AgentSession) -> Void
+
+    @State private var models: [OpenCodeZenClient.ZenModel] = []
+    @State private var selectedModel: String?
+    @State private var repos: [GitHubService.Repo] = []
+    @State private var selectedRepo: GitHubService.Repo?
+    @State private var branch = ""
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Model") {
+                    if isLoading {
+                        ProgressView()
+                    } else if models.isEmpty {
+                        Text("Couldn't load models.").foregroundStyle(Theme.textSecondary)
+                    } else {
+                        Picker("Model", selection: $selectedModel) {
+                            ForEach(models) { model in
+                                HStack {
+                                    Text(model.displayName)
+                                    if model.free == true { Text("Free").foregroundStyle(Theme.success) }
+                                }
+                                .tag(Optional(model.id))
+                            }
+                        }
+                        .pickerStyle(.navigationLink)
+                    }
+                }
+                .listRowBackground(Theme.surface)
+
+                Section("Repository (optional)") {
+                    if environment.credentials.gitHub == nil {
+                        Text("Connect GitHub in Settings to let the agent read and commit to a repo.")
+                            .foregroundStyle(Theme.textSecondary)
+                            .font(Theme.Font.subhead)
+                    } else if repos.isEmpty {
+                        Text(isLoading ? "Loading repositories…" : "No repositories found.")
+                            .foregroundStyle(Theme.textSecondary)
+                    } else {
+                        Picker("Repository", selection: $selectedRepo) {
+                            Text("None").tag(Optional<GitHubService.Repo>.none)
+                            ForEach(repos, id: \.full_name) { repo in
+                                Text(repo.full_name).tag(Optional(repo))
+                            }
+                        }
+                        .pickerStyle(.navigationLink)
+                        if let selectedRepo {
+                            LabeledContent("Branch") {
+                                TextField(selectedRepo.default_branch, text: $branch)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(Theme.surface)
+
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(Theme.danger).font(Theme.Font.subhead)
+                        .listRowBackground(Theme.background)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("New Session")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") { create() }.disabled(selectedModel == nil)
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        guard let apiKey = environment.credentials.openCode?.apiKey else { return }
+        do {
+            models = try await OpenCodeZenClient(apiKey: apiKey).listModels()
+            selectedModel = models.first(where: { $0.free == true })?.id ?? models.first?.id
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        if let token = environment.credentials.gitHub?.token {
+            repos = (try? await GitHubService(token: token).listRepos()) ?? []
+        }
+    }
+
+    private func create() {
+        guard let selectedModel else { return }
+        let repo = selectedRepo.map {
+            RepoRef(owner: String($0.full_name.split(separator: "/").first ?? ""),
+                    name: String($0.full_name.split(separator: "/").last ?? ""),
+                    branch: branch.isEmpty ? $0.default_branch : branch)
+        }
+        let session = environment.sessions.createSession(repo: repo, model: selectedModel)
+        onCreate(session)
+    }
+}

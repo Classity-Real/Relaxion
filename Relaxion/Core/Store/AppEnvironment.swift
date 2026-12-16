@@ -1,41 +1,29 @@
 import Combine
 import Foundation
 
-/// Root object shared through the SwiftUI environment. Owns the persisted
-/// server connection and hands out an `OpenCodeService` built from it;
-/// views below `RootView` read `environment.connection` and
-/// `environment.service` rather than constructing clients themselves.
+/// Root object shared through the SwiftUI environment. Owns the two
+/// credential stores and the local session store — nothing here reaches
+/// out to a desktop/PC opencode process; the only network calls Relaxion
+/// makes are straight to OpenCode Zen and the GitHub API.
 @MainActor
 final class AppEnvironment: ObservableObject {
-    let connection: ConnectionStore
-    private var cancellable: AnyCancellable?
+    let credentials: CredentialStore
+    let sessions: SessionStore
+    private var cancellables: Set<AnyCancellable> = []
 
     init() {
-        connection = ConnectionStore()
-        // `connection` is itself an ObservableObject (so `ConnectionStore`
-        // can also be constructed and tested on its own), but views only
-        // hold `@EnvironmentObject var environment: AppEnvironment` — so
-        // its changes need forwarding onto AppEnvironment's own
-        // `objectWillChange` or `RootView` would never notice a
-        // completed pairing.
-        cancellable = connection.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
+        credentials = CredentialStore()
+        sessions = SessionStore()
+
+        // Forward child ObservableObjects' changes onto this object's own
+        // `objectWillChange`, since views only hold
+        // `@EnvironmentObject var environment: AppEnvironment`.
+        credentials.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        sessions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
     }
 
-    /// `nil` until paired. Views that need it are only ever shown once
-    /// `connection.isConnected` is true (see `RootView`), so force-building
-    /// it there is safe.
-    var service: OpenCodeService? {
-        guard let active = connection.connection else { return nil }
-        return OpenCodeService(connection: active)
-    }
-
-    func completePairing(_ pairedConnection: ServerConnection) {
-        connection.save(pairedConnection)
-    }
-
-    func disconnect() {
-        connection.clear()
+    func makeEngine(model: String) -> AgentEngine? {
+        guard let apiKey = credentials.openCode?.apiKey else { return nil }
+        return AgentEngine(apiKey: apiKey, githubToken: credentials.gitHub?.token, model: model)
     }
 }

@@ -8,27 +8,16 @@ struct SSEEvent {
 }
 
 /// A minimal from-scratch SSE line parser over `URLSession.bytes(for:)`.
-/// opencode exposes two `text/event-stream` endpoints Relaxion uses this
-/// for:
-///
-/// - `GET /api/event?types=...` — a volatile, app-wide event bus (session
-///   created/deleted, tool progress, etc. across *all* sessions). Good for
-///   a lightweight "something changed, refresh the session list" signal,
-///   but the stream is dropped on overflow/disconnect with no replay.
-/// - `GET /api/experimental/session/{id}/log?after=<cursor>&follow=true` —
-///   the durable, resumable per-session log. Relaxion's chat screen uses
-///   this one so a dropped cellular connection can resume with `after`
-///   instead of silently losing messages.
-///
-/// Both share the same wire format, so one parser covers both call sites.
+/// Relaxion's only `text/event-stream` consumer is
+/// `OpenCodeZenClient.streamChatCompletion`, which streams an
+/// OpenAI-compatible chat completion (`data: {json}` chunks, terminated
+/// by `data: [DONE]`) straight from OpenCode Zen — there's no opencode
+/// server in the picture, local or remote.
 actor SSEClient {
     private var task: Task<Void, Never>?
 
     /// Starts streaming and calls `onEvent` for each frame until
-    /// cancelled or the connection ends. Reconnection/backoff is the
-    /// caller's job (see `SessionEventStream`) since the durable log needs
-    /// to resume with a different `after` cursor each time, while the
-    /// global bus just needs a flat retry.
+    /// cancelled or the connection ends.
     func connect(_ request: URLRequest, session: URLSession = .shared, onEvent: @escaping @Sendable (SSEEvent) -> Void) async throws {
         let (bytes, response) = try await session.bytes(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

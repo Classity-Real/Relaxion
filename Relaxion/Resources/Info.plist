@@ -2,18 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<!--
-		opencode servers are typically reached on the same Wi-Fi / local network
-		(e.g. http://192.168.1.23:4096) and most users will not have put a TLS
-		certificate in front of their dev machine. We scope the exception to
-		local networking rather than disabling ATS globally.
-		-->
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<false/>
-	</dict>
+	<!--
+	Relaxion only ever calls opencode.ai and api.github.com, both over
+	plain HTTPS with valid certificates, so no App Transport Security
+	exceptions are needed — unlike the earlier "pair with a PC on your
+	LAN" design, there's no local-network server to reach.
+	-->
 </dict>
 </plist>

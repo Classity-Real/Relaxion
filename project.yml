@@ -31,7 +31,6 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
         UIUserInterfaceStyle: Dark      # dark mode only, app-wide
         UIDeviceFamily: [1]             # iPhone only
-        NSCameraUsageDescription: "Relaxion uses the camera to scan a pairing QR code shown by opencode on your computer."
         CFBundleDisplayName: Relaxion
     settings:
       base:

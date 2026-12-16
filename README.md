@@ -1,63 +1,89 @@
 # Relaxion
 
-An open-source, native iOS client for [opencode](https://opencode.ai) — nothing
-else, no cross-platform layer, no web wrapper. Dark mode only, iPhone only.
+An open-source, **fully native** iOS coding agent. No desktop opencode
+process, no pairing, no server to run anywhere — Relaxion runs its own
+agent loop on your iPhone and talks straight to the internet. Dark mode
+only, iPhone only.
 
-## What this is
+## What this is (and isn't)
 
-opencode runs as a local HTTP server (`opencode service start`) that your
-terminal/editor talk to. Relaxion is a SwiftUI app that talks to that same
-server over the network, so you can start a session on your computer and
-keep steering it — reading diffs, replying, approving tool calls — from
-your phone.
+Earlier drafts of this app treated the phone as a *remote control* for an
+opencode server running on your computer (QR-code pairing, `/api/session`,
+etc.). That's gone. Relaxion now:
+
+- reimplements opencode's tool-calling agent loop itself, in Swift
+  (`AgentEngine`) — there's nothing to pair with, because there's no
+  separate process
+- calls [OpenCode Zen](https://opencode.ai/docs/zen) directly for
+  inference, using its free models (DeepSeek V4.1 Flash Free, Big Pickle,
+  etc.). Those still require a free OpenCode account to get an API key —
+  Zen has no fully anonymous tier — but that's one sign-in to opencode.ai,
+  not your own Anthropic/OpenAI key and not a desktop server
+- does every file read, file edit, and git operation through the **GitHub
+  API** (`GitHubService`), since iOS has no shell and no real working
+  tree to run `git` against. Reading a file, writing+committing a file,
+  listing history, diffing two refs, and branching are all real,
+  implemented operations — just over HTTPS to api.github.com instead of a
+  local `git` binary
+
+This means: no local-on-device filesystem project support yet (that would
+need an embedded git implementation like libgit2 — see Roadmap), and no
+arbitrary code execution (iOS can't run untrusted binaries; running tests
+would need a remote sandbox like GitHub Actions — also Roadmap).
 
 ## Status
 
-Early scaffold. The networking layer, data models, and three core screens
-(pairing, session list, chat) are implemented against opencode's published
-OpenAPI spec (`opencode.ai/docs/openapi.json`). Not yet in the App Store;
+Early scaffold — networking, the agent loop, and the three core screens
+(connect, session list, chat) are implemented. Not in the App Store yet;
 build it yourself (below).
 
 ## Architecture
 
 ```
 Relaxion/
-  App/              App entry point, dark-only theme tokens
+  App/              Entry point, dark-only theme tokens
   Core/
-    Auth/           Keychain storage, QR pairing flow
-    Models/         Session, Message, Part — mirrors opencode's OpenAPI schemas
-    Networking/      APIClient (REST), SSEClient (event streams), OpenCodeService
-    Store/          AppEnvironment (shared app state)
+    Agent/          AgentEngine (the tool-calling loop) + GitHubService (its tools)
+    Auth/           Keychain storage for the OpenCode key + GitHub token
+    Models/         AgentSession / ChatTurn / TurnPart — all local, nothing server-shaped
+    Networking/      OpenCodeZenClient (REST + SSE), SSEClient (generic parser)
+    Store/          AppEnvironment, SessionStore (sessions persist as local JSON)
   Features/
-    Onboarding/     QR / manual pairing screen
-    Sessions/       Session list
+    Onboarding/     Connect screen — paste an OpenCode API key, nothing else required
+    Sessions/       Session list + "new session" (pick a model, optionally attach a repo)
     Chat/           Message thread + composer
-    Settings/       Connected-server info, disconnect
+    Settings/       Connected accounts, disconnect
 ```
 
-### How it talks to opencode
+### The agent loop
 
-- **Pairing**: opencode's `POST /api/pair` mints a short-lived code, shown
-  as a QR code by `opencode service start`. Relaxion scans it (or accepts
-  manual entry of a server address + code), hits
-  `GET /auth/connect/{code}`, and stores the returned session token in the
-  Keychain (`Core/Auth/KeychainStore.swift`, `PairingService.swift`).
-- **Sessions & messages**: plain REST — `GET/POST /api/session`,
-  `GET /api/session/{id}/message`, `POST /api/session/{id}/prompt` (see
-  `OpenCodeService.swift`). Sending a prompt returns once it's queued; the
-  reply streams in separately.
-- **Live updates**: opencode exposes two SSE streams. Relaxion uses the
-  durable, resumable one —
-  `GET /api/experimental/session/{id}/log?after=<cursor>&follow=true` — per
-  open chat, so a dropped connection resumes instead of losing events
-  (`SSEClient.swift`, `SessionEventStream.swift`). The volatile
-  app-wide `/api/event` bus isn't wired up yet (see Roadmap).
+`AgentEngine.run` is Relaxion's reimplementation of opencode's core loop,
+not a client for opencode's own loop:
 
-A known gap: opencode's docs describe the pairing token as "a session
-token to use as the password" without naming the exact auth scheme.
-`APIClient` currently sends it as HTTP Basic auth (empty username, token
-as password). If a real server expects a bearer header instead, that's a
-one-line change in `APIClient.authorizationHeaderValue`.
+1. Build the message list: a system prompt + full turn history.
+2. Stream a chat completion from OpenCode Zen
+   (`OpenCodeZenClient.streamChatCompletion`, SSE, OpenAI-compatible
+   `/v1/chat/completions`), yielding text deltas and tool-call deltas as
+   an `AsyncThrowingStream` so the UI updates token-by-token.
+3. If the model asked for a tool call, run it against `GitHubService`
+   (`git_read_file`, `git_write_file`, `git_list_files`, `git_log`,
+   `git_diff`, `git_create_branch`), feed the result back as a `tool`
+   message, and go to step 2.
+4. Stop once the model finishes with plain text.
+
+### Credentials
+
+Two, both pasted in by hand (no OAuth app registration needed):
+
+- **OpenCode API key** — from opencode.ai, required to use Relaxion at
+  all (gates `RootView`). Verified against `GET /v1/models` before being
+  saved.
+- **GitHub personal access token** (`repo` scope) — optional until a
+  session needs to touch an actual repository; added later from Settings
+  if skipped at first run.
+
+Both live in the Keychain (`KeychainStore`), never in UserDefaults or the
+session JSON.
 
 ## Building
 
@@ -71,18 +97,21 @@ xcodegen generate
 open Relaxion.xcodeproj
 ```
 
-Requires iOS 17+, Xcode 15+. Run on a real iPhone (or the simulator) on
-the same network as the machine running `opencode service start`; the
-camera permission is only needed if you pair by scanning.
+Requires iOS 17+, Xcode 15+. No special entitlements, no local network
+permission — every request Relaxion makes goes to `opencode.ai` or
+`api.github.com` over plain HTTPS.
 
 ## Roadmap
 
-- [ ] Global `/api/event` bus for cross-session badges/notifications
-- [ ] File diff viewer (`GET /api/session/{id}/diff`)
-- [ ] Model/agent picker backed by `GET /api/model`, `GET /api/provider`
-- [ ] Tool-call permission prompts (`session.permission.*` events)
-- [ ] Multiple remembered servers
-- [ ] Push notifications when a background session finishes
+- [ ] On-device local project support via an embedded git library
+      (libgit2/SwiftGit2), as an alternative to GitHub-API-only repos
+- [ ] Remote test/build execution via GitHub Actions, surfaced in-chat
+- [ ] Model-agnostic: let users bring their own Anthropic/OpenAI key
+      alongside Zen's free models
+- [ ] Multi-file commits (one commit touching several files) via the git
+      data API, instead of one commit per `git_write_file` call
+- [ ] Push notifications when a long-running session finishes
+- [ ] Session diff viewer with syntax highlighting
 
 ## License
 

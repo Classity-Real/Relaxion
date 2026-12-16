@@ -21,19 +21,21 @@ struct RelaxionApp: App {
     }
 }
 
-/// Routes between the pairing flow and the main app depending on whether we
-/// already hold a server connection + token.
+/// Routes between onboarding and the main app depending on whether an
+/// OpenCode account is connected. There is no "pair with a computer" step
+/// anywhere — Relaxion talks to OpenCode Zen and GitHub directly from the
+/// phone, so the only thing gating entry is having an OpenCode API key.
 struct RootView: View {
     @EnvironmentObject private var environment: AppEnvironment
 
     var body: some View {
         Group {
-            if environment.connection.isConnected {
+            if environment.credentials.isReady {
                 SessionListView()
             } else {
-                PairingView()
+                ConnectView()
             }
         }
-        .animation(.default, value: environment.connection.isConnected)
+        .animation(.default, value: environment.credentials.isReady)
     }
 }
