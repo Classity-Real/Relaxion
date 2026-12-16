@@ -35,6 +35,7 @@ final class AgentEngine {
 
         var parts: [TurnPart] = []
         var guardCount = 0
+        var rateLimitRetriesLeft = 1 // free-tier 429s are usually transient — worth one quiet retry
 
         while guardCount < 8 { // hard stop against runaway tool-call loops
             guardCount += 1
@@ -71,6 +72,10 @@ final class AgentEngine {
 
                     zenMessages.append(.toolResult(id: call.id, text: result.summary))
                 }
+            } catch APIError.server(429, _) where rateLimitRetriesLeft > 0 {
+                rateLimitRetriesLeft -= 1
+                guardCount -= 1 // this attempt didn't count against the loop
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
             } catch {
                 return (parts, error.localizedDescription)
             }

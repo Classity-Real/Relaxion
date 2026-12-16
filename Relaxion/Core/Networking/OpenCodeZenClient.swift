@@ -216,8 +216,13 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .server(let status, let message): return message ?? "The server returned an error (\(status))."
-        case .unauthorized: return "That API key was rejected. Check it in Settings."
+        case .server(429, let message):
+            let detail = message.map { " (\($0))" } ?? ""
+            return "Rate limited by the server — this free model has a shared usage limit. Wait a bit and try again, or switch models in a new session.\(detail)"
+        case .server(let status, let message):
+            return message ?? "The server returned an error (\(status))."
+        case .unauthorized:
+            return "That API key was rejected. Check it in Settings."
         }
     }
 }
