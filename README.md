@@ -101,6 +101,31 @@ Requires iOS 17+, Xcode 15+. No special entitlements, no local network
 permission — every request Relaxion makes goes to `opencode.ai` or
 `api.github.com` over plain HTTPS.
 
+## CI build (no Mac required to produce an .ipa)
+
+`.github/workflows/build.yml` builds Relaxion on a [Namespace](https://namespace.so)
+macOS runner (`nscloud-macos-sequoia-arm64-6x14`) on every push to `main`,
+and uploads an **unsigned** `Relaxion-unsigned.ipa` as a workflow artifact
+— no Apple Developer account, no secrets, nothing to configure.
+
+"Unsigned" means it can't be installed straight off the artifact page —
+iOS refuses to run an app with no valid signature. To actually get it on
+your phone from this build, resign it yourself with one of:
+
+- **[Sideloadly](https://sideloadly.io/)** (Mac/Windows) — drag the
+  `.ipa` in, sign in with your free Apple ID, plug in your iPhone, install.
+  Simplest option if you don't have Xcode.
+- **[AltStore](https://altstore.io/)** — similar free-Apple-ID resigning,
+  plus it can auto-refresh the 7-day signature over Wi-Fi so you don't
+  have to replug every week.
+- **Xcode**, if you do have a Mac — open the unsigned `.app` inside the
+  `.ipa`, or just build straight from source with your own signing team
+  (see *Building*, above) and skip CI entirely.
+
+A paid Apple Developer account isn't needed for any of this; it would
+only be required to produce an already-signed `.ipa` for TestFlight or
+ad-hoc distribution to other people's devices.
+
 ## Roadmap
 
 - [ ] On-device local project support via an embedded git library

@@ -1,0 +1,58 @@
+name: Build unsigned .ipa
+
+# Builds Relaxion for a real iPhone without any code signing and packages
+# the result as an unsigned .ipa artifact. "Unsigned" means it can't be
+# installed as-is — you still need to resign it yourself with a tool like
+# Sideloadly or AltStore (using your own free Apple ID) or open it in
+# Xcode and re-sign before installing. This workflow only proves the
+# source builds and hands you the raw .app/.ipa to sign on your end.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: nscloud-macos-sequoia-arm64-6x14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build archive (unsigned)
+        run: |
+          xcodebuild archive \
+            -project Relaxion.xcodeproj \
+            -scheme Relaxion \
+            -configuration Release \
+            -archivePath build/Relaxion.xcarchive \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package unsigned .ipa
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Relaxion.xcarchive/Products/Applications/Relaxion.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected app bundle not found at $APP_PATH" >&2
+            find build -maxdepth 4 >&2
+            exit 1
+          fi
+          mkdir -p ipa/Payload
+          cp -R "$APP_PATH" ipa/Payload/
+          cd ipa
+          zip -r -y ../Relaxion-unsigned.ipa Payload
+
+      - name: Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Relaxion-unsigned-ipa
+          path: Relaxion-unsigned.ipa
+          retention-days: 14
