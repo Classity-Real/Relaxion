@@ -7,12 +7,13 @@ import Foundation
 /// `AgentEngine`, and these are just the two services it talks to over
 /// plain HTTPS.
 struct OpenCodeCredential: Codable, Equatable {
-    /// A key from the user's free OpenCode account (opencode.ai → sign in
-    /// → API keys). Needed because OpenCode Zen's free models — DeepSeek
-    /// V4.1 Flash Free, Big Pickle, and friends — are gated behind an
-    /// OpenCode account even though they cost nothing and need no
-    /// Anthropic/OpenAI key of your own. Sent as `Authorization: Bearer
-    /// <key>` to `https://opencode.ai/inference/...`.
+    /// A key from a free OpenCode account (opencode.ai → sign in → API
+    /// keys). This is entirely optional: opencode's own CLI uses free
+    /// Zen models (DeepSeek V4.1 Flash Free, Big Pickle, etc.) with no
+    /// sign-in at all, via a hardcoded anonymous credential — see
+    /// `OpenCodeZenClient.publicAPIKey`. Signing in here only matters if
+    /// the user wants paid/non-free models. Sent as `Authorization:
+    /// Bearer <key>` to `https://opencode.ai/inference/...`.
     var apiKey: String
 }
 
@@ -36,10 +37,13 @@ final class CredentialStore: ObservableObject {
     private let openCodeKey = "relaxion.opencode-credential"
     private let gitHubKey = "relaxion.github-credential"
 
-    /// The app is usable once there's a model to talk to; GitHub is only
-    /// needed when the agent actually touches a repo, so it's not
-    /// required to reach the session list.
-    var isReady: Bool { openCode != nil }
+    /// Relaxion is always usable: opencode's own CLI calls OpenCode Zen's
+    /// free models with zero sign-in, using a hardcoded anonymous
+    /// credential (see `OpenCodeZenClient.publicAPIKey`). Signing in here
+    /// is an optional upgrade for paid models, never a gate — so this is
+    /// always true, and only kept as a named property so call sites read
+    /// clearly.
+    var isReady: Bool { true }
 
     init() {
         openCode = keychain.read(OpenCodeCredential.self, forKey: openCodeKey)

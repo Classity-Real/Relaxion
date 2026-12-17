@@ -89,7 +89,7 @@ struct NewSessionSheet: View {
     private func load() async {
         isLoading = true
         defer { isLoading = false }
-        guard let apiKey = environment.credentials.openCode?.apiKey else { return }
+        let apiKey = environment.credentials.openCode?.apiKey ?? OpenCodeZenClient.publicAPIKey
         do {
             models = try await OpenCodeZenClient(apiKey: apiKey).listModels()
             selectedModel = models.first(where: { $0.free == true })?.id ?? models.first?.id

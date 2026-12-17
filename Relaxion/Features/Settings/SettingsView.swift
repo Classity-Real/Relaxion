@@ -9,17 +9,50 @@ struct SettingsView: View {
     @State private var gitHubError: String?
     @State private var showDisconnectOpenCode = false
 
+    @State private var openCodeKeyField = ""
+    @State private var isVerifyingOpenCode = false
+    @State private var openCodeError: String?
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("OpenCode") {
+                Section {
                     if let credential = environment.credentials.openCode {
-                        LabeledRow(label: "Status", value: "Connected")
+                        LabeledRow(label: "Status", value: "Signed in")
                         LabeledRow(label: "Key", value: masked(credential.apiKey))
                         Button(role: .destructive) { showDisconnectOpenCode = true } label: {
-                            Text("Disconnect")
+                            Text("Sign out")
                         }
+                    } else {
+                        LabeledRow(label: "Status", value: "Using free models")
+                        Text("Relaxion already works with OpenCode Zen's free models — no sign-in needed. Sign in only if you want paid/non-free models too.")
+                            .font(Theme.Font.subhead)
+                            .foregroundStyle(Theme.textSecondary)
+                        SecureField("OpenCode API key", text: $openCodeKeyField)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Link(destination: URL(string: "https://opencode.ai")!) {
+                            HStack(spacing: 5) {
+                                Text("Get a key at opencode.ai")
+                                Image(systemName: "arrow.up.right")
+                            }
+                            .font(Theme.Font.subhead)
+                        }
+                        if let openCodeError {
+                            Text(openCodeError).font(Theme.Font.subhead).foregroundStyle(Theme.danger)
+                        }
+                        Button {
+                            Task { await connectOpenCode() }
+                        } label: {
+                            HStack {
+                                if isVerifyingOpenCode { ProgressView() }
+                                Text("Sign in")
+                            }
+                        }
+                        .disabled(openCodeKeyField.trimmingCharacters(in: .whitespaces).isEmpty || isVerifyingOpenCode)
                     }
+                } header: {
+                    Text("OpenCode")
                 }
                 .listRowBackground(Theme.surface)
 
@@ -80,7 +113,7 @@ struct SettingsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("You'll need to sign in again to start new sessions.")
+                Text("You'll fall back to free models — nothing stops working.")
             }
         }
     }
@@ -88,6 +121,23 @@ struct SettingsView: View {
     private func masked(_ key: String) -> String {
         guard key.count > 6 else { return "••••" }
         return "••••\(key.suffix(4))"
+    }
+
+    private func connectOpenCode() async {
+        openCodeError = nil
+        isVerifyingOpenCode = true
+        defer { isVerifyingOpenCode = false }
+        let trimmed = openCodeKeyField.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            // Verify the key actually works before saving it, by listing
+            // models — cheap, and catches a pasted-wrong-thing key
+            // immediately instead of on the first chat message.
+            _ = try await OpenCodeZenClient(apiKey: trimmed).listModels()
+            environment.credentials.saveOpenCode(OpenCodeCredential(apiKey: trimmed))
+            openCodeKeyField = ""
+        } catch {
+            openCodeError = "Couldn't verify that key: \(error.localizedDescription)"
+        }
     }
 
     private func connectGitHub() async {

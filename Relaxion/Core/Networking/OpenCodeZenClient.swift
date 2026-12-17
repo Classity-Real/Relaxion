@@ -9,13 +9,20 @@ import Foundation
 /// Zen's free chat models (DeepSeek V4.1 Flash Free, Big Pickle, etc.)
 /// speak the OpenAI-compatible `/v1/chat/completions` shape at
 /// `https://opencode.ai/inference/openai/v1/chat/completions`, authenticated
-/// with `Authorization: Bearer <OpenCode API key>`. They still require a
-/// free OpenCode account's key (opencode.ai → sign in → API keys) — Zen
-/// has no fully anonymous, keyless tier — but that's distinct from
-/// needing your own Anthropic/OpenAI key, which this client never asks
-/// for.
+/// with `Authorization: Bearer <key>`. opencode's own CLI uses these free
+/// models with no sign-in at all: when no real credential is configured,
+/// it sends the literal string `"public"` as the bearer token (see
+/// `packages/core/src/plugin/provider/opencode.ts` in anomalyco/opencode)
+/// and restricts itself to zero-cost models. Relaxion mirrors that
+/// exactly via `publicAPIKey` below, so signing in with a real OpenCode
+/// account is purely optional — only needed to unlock paid models.
 struct OpenCodeZenClient {
     static let baseURL = URL(string: "https://opencode.ai/inference")!
+
+    /// The anonymous credential opencode's own CLI falls back to when no
+    /// real API key is configured. Using it needs no account at all —
+    /// it's hardcoded in opencode's source, not a secret issued per user.
+    static let publicAPIKey = "public"
 
     let apiKey: String
     private let session: URLSession
@@ -24,6 +31,12 @@ struct OpenCodeZenClient {
         self.apiKey = apiKey
         self.session = session
     }
+
+    /// True when this client is using the anonymous "public" credential
+    /// rather than a real signed-in key. Callers use this to restrict the
+    /// model list to free models only, mirroring opencode's own
+    /// `cost.input > 0` disable check for the signed-out path.
+    var isAnonymous: Bool { apiKey == Self.publicAPIKey }
 
     // MARK: Models
 
@@ -49,10 +62,17 @@ struct OpenCodeZenClient {
         try Self.checkStatus(response, data: data)
         // Tolerate either `{ "data": [...] }` or a bare array, since this
         // isn't a formally versioned endpoint.
+        let models: [ZenModel]
         if let wrapped = try? JSONDecoder().decode(ModelsResponse.self, from: data) {
-            return wrapped.data
+            models = wrapped.data
+        } else {
+            models = (try? JSONDecoder().decode([ZenModel].self, from: data)) ?? []
         }
-        return (try? JSONDecoder().decode([ZenModel].self, from: data)) ?? []
+        // Anonymous ("public") access only ever works for free models —
+        // same restriction opencode's own CLI applies client-side when
+        // it's using this same fallback credential.
+        guard isAnonymous else { return models }
+        return models.filter { $0.free == true }
     }
 
     // MARK: Chat completions (streaming)

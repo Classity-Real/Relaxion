@@ -21,21 +21,14 @@ struct RelaxionApp: App {
     }
 }
 
-/// Routes between onboarding and the main app depending on whether an
-/// OpenCode account is connected. There is no "pair with a computer" step
-/// anywhere — Relaxion talks to OpenCode Zen and GitHub directly from the
-/// phone, so the only thing gating entry is having an OpenCode API key.
+/// There is no onboarding gate: Relaxion talks to OpenCode Zen directly
+/// from the phone using the same anonymous "public" credential opencode's
+/// own CLI falls back to for free models, so it's usable immediately with
+/// no sign-in and no "pair with a computer" step. Signing in with a real
+/// OpenCode account (for paid models) and connecting GitHub (to edit real
+/// repos) are both optional, from Settings.
 struct RootView: View {
-    @EnvironmentObject private var environment: AppEnvironment
-
     var body: some View {
-        Group {
-            if environment.credentials.isReady {
-                SessionListView()
-            } else {
-                ConnectView()
-            }
-        }
-        .animation(.default, value: environment.credentials.isReady)
+        SessionListView()
     }
 }

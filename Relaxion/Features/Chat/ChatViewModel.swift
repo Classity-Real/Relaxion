@@ -25,10 +25,7 @@ final class ChatViewModel: ObservableObject {
         session.turns.append(.user(.init(id: UUID(), text: text, createdAt: Date())))
         persist()
 
-        guard let engine = environment.makeEngine(model: session.model) else {
-            errorMessage = "No OpenCode account connected."
-            return
-        }
+        let engine = environment.makeEngine(model: session.model)
 
         let assistantID = UUID()
         session.turns.append(.assistant(.init(id: assistantID, parts: [], createdAt: Date())))

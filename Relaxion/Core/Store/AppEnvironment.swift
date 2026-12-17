@@ -22,8 +22,12 @@ final class AppEnvironment: ObservableObject {
         sessions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
     }
 
-    func makeEngine(model: String) -> AgentEngine? {
-        guard let apiKey = credentials.openCode?.apiKey else { return nil }
+    /// Always returns an engine — there's no sign-in gate. With no stored
+    /// OpenCode credential, this falls back to `OpenCodeZenClient.publicAPIKey`,
+    /// the same anonymous "public" credential opencode's own CLI uses for
+    /// free models with zero sign-in.
+    func makeEngine(model: String) -> AgentEngine {
+        let apiKey = credentials.openCode?.apiKey ?? OpenCodeZenClient.publicAPIKey
         return AgentEngine(apiKey: apiKey, githubToken: credentials.gitHub?.token, model: model)
     }
 }
