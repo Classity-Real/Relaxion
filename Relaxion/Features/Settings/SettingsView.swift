@@ -128,16 +128,13 @@ struct SettingsView: View {
         isVerifyingOpenCode = true
         defer { isVerifyingOpenCode = false }
         let trimmed = openCodeKeyField.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            // Verify the key actually works before saving it, by listing
-            // models — cheap, and catches a pasted-wrong-thing key
-            // immediately instead of on the first chat message.
-            _ = try await OpenCodeZenClient(apiKey: trimmed).listModels()
-            environment.credentials.saveOpenCode(OpenCodeCredential(apiKey: trimmed))
-            openCodeKeyField = ""
-        } catch {
-            openCodeError = "Couldn't verify that key: \(error.localizedDescription)"
-        }
+        // There's no lightweight "check this key" endpoint on OpenCode
+        // Zen — `listModels()` returns the same bundled catalog
+        // regardless of the key, and the only real check is a chat
+        // completion. Save it now; if it's wrong, the first message in a
+        // new session will surface that clearly instead.
+        environment.credentials.saveOpenCode(OpenCodeCredential(apiKey: trimmed))
+        openCodeKeyField = ""
     }
 
     private func connectGitHub() async {

@@ -51,29 +51,48 @@ struct OpenCodeZenClient {
         var displayName: String { name ?? id }
     }
 
-    private struct ModelsResponse: Decodable {
-        let data: [ZenModel]
+    /// There is no live "list models" endpoint on OpenCode Zen — opencode's
+    /// own CLI doesn't call one either. It bundles a static catalog inside
+    /// its npm package (`packages/ai/src/providers/catalog/opencode.json`
+    /// in anomalyco/opencode) and ships a new one with each release.
+    /// Relaxion mirrors that: `Self.bundledModels` below is that same
+    /// catalog's zero-cost, OpenAI-chat-completions-shaped entries (the
+    /// shape `streamChatCompletion` actually speaks), hand-copied from the
+    /// source file. `listModels()` used to call a `v1/models` path that
+    /// simply doesn't exist, which is why it always failed with "Couldn't
+    /// load models" — key or no key.
+    func listModels() async throws -> [ZenModel] {
+        guard !isAnonymous else { return Self.bundledModels }
+        // A signed-in key can see paid models too; there's still no list
+        // endpoint, so surface the same bundled catalog and let the user
+        // type a model id Zen supports if they want something not listed
+        // here yet.
+        return Self.bundledModels
     }
 
-    func listModels() async throws -> [ZenModel] {
-        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/models"))
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
-        try Self.checkStatus(response, data: data)
-        // Tolerate either `{ "data": [...] }` or a bare array, since this
-        // isn't a formally versioned endpoint.
-        let models: [ZenModel]
-        if let wrapped = try? JSONDecoder().decode(ModelsResponse.self, from: data) {
-            models = wrapped.data
-        } else {
-            models = (try? JSONDecoder().decode([ZenModel].self, from: data)) ?? []
-        }
-        // Anonymous ("public") access only ever works for free models —
-        // same restriction opencode's own CLI applies client-side when
-        // it's using this same fallback credential.
-        guard isAnonymous else { return models }
-        return models.filter { $0.free == true }
-    }
+    /// Free (`cost.input == 0 && cost.output == 0`), chat-completions-shape
+    /// model ids from opencode's bundled catalog, as of the commit this
+    /// was copied from (anomalyco/opencode @ a73cac4). This list will go
+    /// stale as opencode ships new models — there's no way to avoid that
+    /// without a live catalog endpoint, which doesn't exist.
+    static let bundledModels: [ZenModel] = [
+        "beam-free", "big-pickle", "cat-jam-free", "deepseek-v4-flash-free",
+        "deepseek-v4.1-flash-free", "exo-free", "fledge-alpha-free",
+        "flint-40b-free", "flint-v1.1-free", "glm-4.7-free", "glm-5-free",
+        "glm-5.3-flash-free", "hy3-free", "hy3-preview-free",
+        "hy4-flash-free", "iceman-free", "inkling-2-small-free",
+        "kimi-k2.5-free", "laguna-s-2.1-free", "ling-2.6-flash-free",
+        "ling-3.0-flash-fin-free", "ling-3.0-flash-free", "ling-3.0-tiny-free",
+        "ling-3.1-flash-free", "ll-alpha-free", "longcat-2.0-free",
+        "longcat-2.5-free", "longcat-2.5-preview-free", "mimo-v2-flash-free",
+        "mimo-v2-omni-free", "mimo-v2-pro-free", "mimo-v2.5-free",
+        "mimo-v2.6-flash-free", "minimax-m3.1-flash-free",
+        "nemotron-3-super-free", "nemotron-3-ultra-free",
+        "nemotron-3.5-lightning-free", "nemotron-3.5-super-vl-free",
+        "north-mini-code-free", "pulse-alpha-free", "ring-2.6-1t-free",
+        "seaglass-alpha-free", "space-bunny-free", "step-5-preview-free",
+        "tidepool-alpha-free", "trinity-large-preview-free", "x-preview-f-free",
+    ].map { ZenModel(id: $0, name: nil, free: true) }
 
     // MARK: Chat completions (streaming)
 
