@@ -89,7 +89,7 @@ private struct SessionRow: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                Text(session.repo?.fullName ?? "No repository attached")
+                Text("\(session.repo?.fullName ?? "No repository attached") · \(session.displayModelName)")
                     .font(Theme.Font.subhead)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)

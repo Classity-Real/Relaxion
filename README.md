@@ -14,11 +14,13 @@ etc.). That's gone. Relaxion now:
 - reimplements opencode's tool-calling agent loop itself, in Swift
   (`AgentEngine`) — there's nothing to pair with, because there's no
   separate process
-- calls [OpenCode Zen](https://opencode.ai/docs/zen) directly for
-  inference, using its free models (DeepSeek V4.1 Flash Free, Big Pickle,
-  etc.). Those still require a free OpenCode account to get an API key —
-  Zen has no fully anonymous tier — but that's one sign-in to opencode.ai,
-  not your own Anthropic/OpenAI key and not a desktop server
+- runs an actual LLM **on the phone** by default, via
+  [MLX](https://github.com/ml-explore/mlx-swift-lm): open-weights
+  checkpoints (Qwen2.5-Coder 1.5B, Qwen3 1.7B/4B, 4-bit) are downloaded
+  once from Hugging Face, cached on device, and then generate every
+  token locally on the GPU — no server, no API key, works offline.
+  [OpenCode Zen](https://opencode.ai/docs/zen) cloud models remain
+  available as an alternative backend in the model picker
 - does every file read, file edit, and git operation through the **GitHub
   API** (`GitHubService`), since iOS has no shell and no real working
   tree to run `git` against. Reading a file, writing+committing a file,
@@ -44,6 +46,7 @@ Relaxion/
   App/              Entry point, dark-only theme tokens
   Core/
     Agent/          AgentEngine (the tool-calling loop) + GitHubService (its tools)
+    LLM/            ModelProvider protocol + ZenProvider (cloud) + LocalMLXProvider/LocalModelStore (on-device MLX)
     Auth/           Keychain storage for the OpenCode key + GitHub token
     Models/         AgentSession / ChatTurn / TurnPart — all local, nothing server-shaped
     Networking/      OpenCodeZenClient (REST + SSE), SSEClient (generic parser)
@@ -61,15 +64,26 @@ Relaxion/
 not a client for opencode's own loop:
 
 1. Build the message list: a system prompt + full turn history.
-2. Stream a chat completion from OpenCode Zen
-   (`OpenCodeZenClient.streamChatCompletion`, SSE, OpenAI-compatible
-   `/v1/chat/completions`), yielding text deltas and tool-call deltas as
-   an `AsyncThrowingStream` so the UI updates token-by-token.
-3. If the model asked for a tool call, run it against `GitHubService`
-   (`git_read_file`, `git_write_file`, `git_list_files`, `git_log`,
-   `git_diff`, `git_create_branch`), feed the result back as a `tool`
-   message, and go to step 2.
-4. Stop once the model finishes with plain text.
+2. Hand it to the session's `LLMProvider`, which streams one assistant
+   turn as provider events (text deltas, tool-call started/finished) so
+   the UI updates token-by-token:
+   - **On-device (default):** `LocalMLXProvider` runs the weights
+     locally with MLX's `ChatSession`, which parses tool calls itself
+     and dispatches them back through `AgentEngine`'s executor.
+   - **Cloud:** `ZenProvider` streams OpenCode Zen (SSE,
+     OpenAI-compatible `/v1/chat/completions`) and loops itself.
+3. Tool calls run against `GitHubService` (`git_read_file`,
+   `git_write_file`, `git_list_files`, `git_log`, `git_diff`,
+   `git_create_branch`) — identically for both backends — and their
+   results feed back into the same conversation.
+4. Stop once the model finishes with plain text (hard cap: 8 tool rounds
+   per turn, enforced for every provider).
+
+On-device model weights are downloaded once from Hugging Face
+(`mlx-community/*`, Apache-2.0) and cached by MLX's Hub downloader;
+concurrent loads are single-flight, and only one model is resident in
+memory at a time. Sessions record on-device models as
+`local/<hub-id>` in `AgentSession.model` (see `LocalModelStore`).
 
 ### Credentials
 
@@ -97,9 +111,13 @@ xcodegen generate
 open Relaxion.xcodeproj
 ```
 
-Requires iOS 17+, Xcode 15+. No special entitlements, no local network
-permission — every request Relaxion makes goes to `opencode.ai` or
-`api.github.com` over plain HTTPS.
+Requires iOS 17+, Xcode 16.3+ (the pinned `mlx-swift-lm` 2.31.3 needs
+swift-tools 6.1; jumping to its 3.x line requires swift-tools 6.2 and a
+newer macOS/Xcode than the CI runner has — see the note in
+`project.yml`). No special entitlements, no local network permission.
+Requests Relaxion makes: `opencode.ai` / `api.github.com` over HTTPS,
+plus a one-time weights download per on-device model from
+`huggingface.co`. On-device inference itself needs no network at all.
 
 ## CI build (no Mac required to produce an .ipa)
 

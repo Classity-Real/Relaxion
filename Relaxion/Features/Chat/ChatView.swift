@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ChatView: View {
+    @EnvironmentObject private var environment: AppEnvironment
     @StateObject private var viewModel: ChatViewModel
     @FocusState private var composerFocused: Bool
 
@@ -13,6 +14,8 @@ struct ChatView: View {
             if viewModel.session.repo == nil {
                 NoRepoBanner()
             }
+
+            LocalModelBanner(session: viewModel.session, store: environment.localModels)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -56,6 +59,39 @@ struct ChatView: View {
         withAnimation(.easeOut(duration: 0.2)) {
             proxy.scrollTo(last.id, anchor: .bottom)
         }
+    }
+}
+
+/// Shows download/load progress while an on-device MLX model is being
+/// fetched or loaded for this session; hidden once it's resident.
+private struct LocalModelBanner: View {
+    let session: AgentSession
+    let store: LocalModelStore
+
+    var body: some View {
+        if let hubID = session.localHubID, store.loadingID == hubID {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "cpu").foregroundStyle(Theme.accent)
+                    Text("Downloading on-device model… \(percent)%")
+                        .font(Theme.Font.subhead)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                ProgressView(value: store.loadFraction ?? 0)
+                    .tint(Theme.accent)
+                Text("One-time download — afterwards this model runs fully offline on your iPhone.")
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface)
+        }
+    }
+
+    private var percent: Int {
+        Int((store.loadFraction ?? 0) * 100)
     }
 }
 

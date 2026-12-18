@@ -7,9 +7,16 @@ struct AgentSession: Identifiable, Codable, Hashable {
     let id: UUID
     var title: String
     var repo: RepoRef?
-    /// A Zen model id, e.g. `"big-pickle"` — picked from
-    /// `OpenCodeZenClient.listModels()` when the session is created, so
-    /// Relaxion never hardcodes a model id that might rename or expire.
+    /// Which model ids this session's engine runs against. Two shapes:
+    ///
+    /// - a Zen model id, e.g. `"big-pickle"` — a cloud model served by
+    ///   OpenCode Zen (picked from `OpenCodeZenClient.listModels()`).
+    /// - `"local/"` + a Hugging Face repo id, e.g.
+    ///   `"local/mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit"` — an
+    ///   MLX model running entirely on-device (see `LocalModelStore`).
+    ///
+    /// The `local/` prefix keeps older persisted sessions (which only
+    /// ever stored bare Zen ids) decoding unchanged.
     var model: String
     var turns: [ChatTurn]
     var createdAt: Date
@@ -27,6 +34,23 @@ struct AgentSession: Identifiable, Codable, Hashable {
 
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "New session" : title
+    }
+
+    /// Prefix marking `model` as an on-device MLX checkpoint rather
+    /// than a Zen cloud model id.
+    static let localModelPrefix = "local/"
+
+    var isLocalModel: Bool { model.hasPrefix(Self.localModelPrefix) }
+
+    /// Hugging Face repo id when `isLocalModel`, else nil.
+    var localHubID: String? {
+        guard isLocalModel else { return nil }
+        return String(model.dropFirst(Self.localModelPrefix.count))
+    }
+
+    var displayModelName: String {
+        guard let hubID = localHubID else { return model }
+        return LocalModelCatalog.models.first { $0.hubID == hubID }?.displayName ?? hubID
     }
 
     /// `true` while the last turn is an assistant turn still being

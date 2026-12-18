@@ -16,7 +16,7 @@ import Foundation
 /// This covers real, working git operations end to end (read, edit,
 /// commit, branch, diff, log) without ever needing a desktop or a
 /// sandboxed shell — just HTTPS.
-struct GitHubService {
+struct GitHubService: Sendable {
     private let token: String
     private let session: URLSession
     private static let baseURL = URL(string: "https://api.github.com")!

@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Picking a model and (optionally) a repo before a session exists, so
-/// `AgentSession.model` never has to fall back to a guessed id — the list
-/// always comes from `OpenCodeZenClient.listModels()`.
+/// `AgentSession.model` never has to fall back to a guessed id. The
+/// picker offers both backends: on-device MLX models (downloaded once,
+/// then fully local — the default) and OpenCode Zen cloud models.
 struct NewSessionSheet: View {
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.dismiss) private var dismiss
@@ -19,11 +20,36 @@ struct NewSessionSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Model") {
+                Section("Model — On-Device") {
+                    Picker("Model", selection: $selectedModel) {
+                        ForEach(LocalModelCatalog.models) { model in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(model.displayName)
+                                    Text(model.sizeLabel)
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(Theme.textSecondary)
+                                }
+                                Spacer()
+                                if environment.localModels.isLoaded(model.hubID) {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
+                                }
+                            }
+                            .tag(Optional(model.sessionModelID))
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    Text("Runs entirely on your iPhone via MLX — no API key, nothing leaves the device. The first message downloads the model once; after that it works offline.")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .listRowBackground(Theme.surface)
+
+                Section("Model — OpenCode Zen (cloud)") {
                     if isLoading {
                         ProgressView()
                     } else if models.isEmpty {
-                        Text("Couldn't load models.").foregroundStyle(Theme.textSecondary)
+                        Text("Couldn't load cloud models.").foregroundStyle(Theme.textSecondary)
                     } else {
                         Picker("Model", selection: $selectedModel) {
                             ForEach(models) { model in
@@ -89,10 +115,14 @@ struct NewSessionSheet: View {
     private func load() async {
         isLoading = true
         defer { isLoading = false }
+        // Default to the on-device model — it needs no key and no
+        // network once downloaded.
+        if selectedModel == nil {
+            selectedModel = LocalModelCatalog.defaultModel.sessionModelID
+        }
         let apiKey = environment.credentials.openCode?.apiKey ?? OpenCodeZenClient.publicAPIKey
         do {
             models = try await OpenCodeZenClient(apiKey: apiKey).listModels()
-            selectedModel = models.first(where: { $0.free == true })?.id ?? models.first?.id
         } catch {
             errorMessage = error.localizedDescription
         }

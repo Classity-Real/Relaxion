@@ -12,8 +12,20 @@ settings:
     SUPPORTS_MACCATALYST: "NO"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     PRODUCT_BUNDLE_IDENTIFIER: com.classityreal.relaxion
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
+
+# On-device LLM inference (MLX). Pinned *exactly* to 2.31.3: it is the
+# last 2.x release and the first with ChatSession tool-calling
+# (`tools:`/`toolDispatch:`), and its Package.swift requires
+# swift-tools 6.1 (Xcode 16.3+). The 3.x line needs swift-tools 6.2,
+# which the macOS Sequoia CI runner cannot provide, so do not bump
+# this to a floating "from:" range without also moving CI to a newer
+# macOS/Xcode. Requires Xcode 16.3+ locally as well.
+packages:
+  mlx-swift-lm:
+    url: https://github.com/ml-explore/mlx-swift-lm
+    exactVersion: "2.31.3"
 
 targets:
   Relaxion:
@@ -22,6 +34,11 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Relaxion
+    dependencies:
+      - package: mlx-swift-lm
+        product: MLXLLM
+      - package: mlx-swift-lm
+        product: MLXLMCommon
     info:
       path: Relaxion/Resources/Info.plist
       properties:

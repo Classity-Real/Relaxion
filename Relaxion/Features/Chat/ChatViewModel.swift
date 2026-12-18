@@ -50,6 +50,9 @@ final class ChatViewModel: ObservableObject {
                 },
                 onToolCall: { [weak self] call in
                     guard let self else { return }
+                    // Text after a tool call is a new segment — don't
+                    // merge it into the pre-tool text part.
+                    streamedText = ""
                     self.updateAssistantTurn(id: assistantID) { turn in
                         turn.parts = Self.upserting(call, into: turn.parts)
                     }

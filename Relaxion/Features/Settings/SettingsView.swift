@@ -56,6 +56,51 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.surface)
 
+                Section {
+                    ForEach(LocalModelCatalog.models) { model in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(model.displayName)
+                                    Text(model.sizeLabel)
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(Theme.textSecondary)
+                                }
+                                Spacer()
+                                if environment.localModels.isLoaded(model.hubID) {
+                                    Label("Loaded", systemImage: "checkmark.circle.fill")
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(Theme.success)
+                                } else if environment.localModels.loadingID == model.hubID {
+                                    Text("Loading…")
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(Theme.textSecondary)
+                                } else {
+                                    Button("Download") {
+                                        environment.localModels.preload(model.hubID)
+                                    }
+                                    .font(Theme.Font.subhead)
+                                }
+                            }
+                            if environment.localModels.loadingID == model.hubID,
+                               let fraction = environment.localModels.loadFraction {
+                                ProgressView(value: fraction)
+                                    .tint(Theme.accent)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    if let error = environment.localModels.errorMessage {
+                        Text(error).font(Theme.Font.subhead).foregroundStyle(Theme.danger)
+                    }
+                    Text("On-device models run entirely on this iPhone via MLX. The first download fetches the weights once from Hugging Face; inference after that is fully offline. Only one model stays loaded at a time.")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                } header: {
+                    Text("On-Device Model (MLX)")
+                }
+                .listRowBackground(Theme.surface)
+
                 Section("GitHub") {
                     if let gitHub = environment.credentials.gitHub {
                         LabeledRow(label: "Account", value: gitHub.username)
@@ -90,7 +135,7 @@ struct SettingsView: View {
                 .listRowBackground(Theme.surface)
 
                 Section {
-                    LabeledRow(label: "Version", value: "0.2.0")
+                    LabeledRow(label: "Version", value: "0.3.0")
                     Link(destination: URL(string: "https://github.com/Classity-Real/Relaxion")!) {
                         Text("Source on GitHub")
                     }
