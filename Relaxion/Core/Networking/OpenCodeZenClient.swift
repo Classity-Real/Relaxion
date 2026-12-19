@@ -206,6 +206,10 @@ struct ZenChatMessage: Encodable {
     var content: String?
     var tool_call_id: String?
     var tool_calls: [ZenToolCallRef]?
+    /// Vision attachments as `data:image/jpeg;base64,...` URLs.
+    /// Only meaningful on user messages; encoded below as
+    /// OpenAI-style `image_url` content parts alongside the text.
+    var images: [String]? = nil
 
     static func system(_ text: String) -> ZenChatMessage { .init(role: "system", content: text) }
     static func user(_ text: String) -> ZenChatMessage { .init(role: "user", content: text) }
@@ -214,6 +218,37 @@ struct ZenChatMessage: Encodable {
     }
     static func toolResult(id: String, text: String) -> ZenChatMessage {
         .init(role: "tool", content: text, tool_call_id: id)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case role, content, tool_call_id, tool_calls
+    }
+
+    private struct ContentPart: Encodable {
+        let type: String // "text" | "image_url"
+        var text: String?
+        var image_url: ImageURL?
+
+        struct ImageURL: Encodable { let url: String }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(role, forKey: .role)
+        if role == "user", let images, !images.isEmpty {
+            var parts: [ContentPart] = []
+            if let content, !content.isEmpty {
+                parts.append(.init(type: "text", text: content))
+            }
+            for url in images {
+                parts.append(.init(type: "image_url", image_url: .init(url: url)))
+            }
+            try container.encode(parts, forKey: .content)
+        } else if let content {
+            try container.encode(content, forKey: .content)
+        }
+        try container.encodeIfPresent(tool_call_id, forKey: .tool_call_id)
+        try container.encodeIfPresent(tool_calls, forKey: .tool_calls)
     }
 }
 

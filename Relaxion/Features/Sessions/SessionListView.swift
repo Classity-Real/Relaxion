@@ -21,6 +21,7 @@ struct SessionListView: View {
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
+                        .tint(Theme.surfaceRaised)
                     }
                 }
             }
@@ -77,7 +78,7 @@ private struct SessionRow: View {
                     .fill(session.isBusy ? Theme.accentFill : Theme.surfaceRaised)
                     .frame(width: 36, height: 36)
                 if session.isBusy {
-                    ProgressView().tint(.white).scaleEffect(0.7)
+                    ProgressView().tint(Theme.onAccent).scaleEffect(0.7)
                 } else {
                     Image(systemName: "bubble.left.and.bubble.right.fill")
                         .font(.system(size: 14))

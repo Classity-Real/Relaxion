@@ -1,11 +1,14 @@
 import Combine
 import Foundation
+import UIKit
 
 @MainActor
 final class ChatViewModel: ObservableObject {
     @Published private(set) var session: AgentSession
     @Published var draft = ""
     @Published var errorMessage: String?
+    /// Attachments queued in the composer, not yet sent.
+    @Published private(set) var pendingAttachments: [PendingAttachment] = []
 
     private let environment: AppEnvironment
     private var runTask: Task<Void, Never>?
@@ -17,12 +20,80 @@ final class ChatViewModel: ObservableObject {
 
     var isBusy: Bool { session.isBusy }
 
+    var canSend: Bool {
+        !isBusy && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty)
+    }
+
+    // MARK: Attachments
+
+    enum PendingAttachment: Identifiable {
+        case image(id: UUID, fileName: String, thumbnail: UIImage)
+        case textFile(id: UUID, name: String, content: String)
+
+        var id: UUID {
+            switch self {
+            case .image(let id, _, _): return id
+            case .textFile(let id, _, _): return id
+            }
+        }
+    }
+
+    /// Downscales, JPEG-encodes, and saves a picked photo for
+    /// persistence, then queues it in the composer.
+    func addImageAttachment(_ image: UIImage) {
+        let scaled = image.scaledToMaxDimension(1024)
+        guard let data = scaled.jpegData(compressionQuality: 0.7) else { return }
+        let fileName = UUID().uuidString + ".jpg"
+        let directory = AgentEngine.attachmentsDirectory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard (try? data.write(to: directory.appendingPathComponent(fileName))) != nil else { return }
+        pendingAttachments.append(.image(id: UUID(), fileName: fileName, thumbnail: scaled))
+    }
+
+    /// Queues a text file; its contents (truncated) are inlined into
+    /// the outgoing message at send time, so every backend — cloud
+    /// or on-device — can read it.
+    func addTextFile(name: String, content: String) {
+        let truncated = String(content.prefix(8000))
+        pendingAttachments.append(.textFile(id: UUID(), name: name, content: truncated))
+    }
+
+    func removePendingAttachment(id: UUID) {
+        pendingAttachments.removeAll { $0.id == id }
+    }
+
+    // MARK: Send / stop
+
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isBusy else { return }
-        draft = ""
+        guard !text.isEmpty || !pendingAttachments.isEmpty, !isBusy else { return }
 
-        session.turns.append(.user(.init(id: UUID(), text: text, createdAt: Date())))
+        // On-device text models can't see images — fail loudly here
+        // instead of silently dropping them from the message.
+        let hasImages = pendingAttachments.contains {
+            if case .image = $0 { return true }
+            return false
+        }
+        if hasImages, session.isLocalModel || session.isGGUFModel {
+            errorMessage = "This on-device model can't see images. Attachments are kept — switch to an OpenCode Zen cloud model to send photos (text files work everywhere)."
+            return
+        }
+
+        var fullText = text
+        var descriptors: [ChatAttachment] = []
+        for attachment in pendingAttachments {
+            switch attachment {
+            case .image(let id, let fileName, _):
+                descriptors.append(ChatAttachment(id: id, kind: .image, fileName: fileName))
+            case .textFile(let id, let name, let content):
+                descriptors.append(ChatAttachment(id: id, kind: .textFile, fileName: name))
+                fullText += "\n\n--- Attached file: \(name) ---\n\(content)"
+            }
+        }
+        draft = ""
+        pendingAttachments = []
+
+        session.turns.append(.user(.init(id: UUID(), text: fullText, createdAt: Date(), attachments: descriptors)))
         persist()
 
         let engine = environment.makeEngine(model: session.model)
@@ -122,5 +193,17 @@ final class ChatViewModel: ObservableObject {
             parts.append(.toolCall(call))
         }
         return parts
+    }
+}
+
+private extension UIImage {
+    /// Returns a copy scaled so its longest side is at most `maxDimension` points (pixels here).
+    func scaledToMaxDimension(_ maxDimension: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension else { return self }
+        let scale = maxDimension / longest
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: newSize)
+        return renderer.image { _ in draw(in: CGRect(origin: .zero, size: newSize)) }
     }
 }

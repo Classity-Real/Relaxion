@@ -90,6 +90,36 @@ struct RepoRef: Codable, Hashable {
     var fullName: String { "\(owner)/\(name)" }
 }
 
+/// A file attached to a user message. Images are JPEGs saved under
+/// Documents/attachments/ (see `ChatViewModel`); text files are
+/// recorded by name only — their contents were inlined into the
+/// message text when sent.
+struct ChatAttachment: Identifiable, Codable, Hashable {
+    enum Kind: String, Codable, Hashable {
+        case image
+        case textFile
+    }
+
+    let id: UUID
+    var kind: Kind
+    /// Image: saved file name under Documents/attachments/.
+    /// Text file: the original file name.
+    var fileName: String
+}
+
+/// Sessions persisted before attachments existed have user turns
+/// without the `attachments` key — decode those as empty rather than
+/// failing the whole file.
+extension ChatTurn.UserTurn {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        attachments = try container.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+    }
+}
+
 /// One turn in the conversation. Mirrors the shape opencode itself uses
 /// (user turn / assistant turn made of ordered parts), reimplemented
 /// locally since Relaxion no longer decodes this from a server.
@@ -107,7 +137,23 @@ enum ChatTurn: Identifiable, Codable, Hashable {
     struct UserTurn: Identifiable, Codable, Hashable {
         let id: UUID
         var text: String
+        /// Attachments sent with this message (photos and text
+        /// files). Text-file *contents* are inlined into `text` at
+        /// send time; this records what was attached for display
+        /// and, for images, which saved file to load.
+        var attachments: [ChatAttachment]
         var createdAt: Date
+
+        init(id: UUID, text: String, createdAt: Date, attachments: [ChatAttachment] = []) {
+            self.id = id
+            self.text = text
+            self.createdAt = createdAt
+            self.attachments = attachments
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, text, attachments, createdAt
+        }
     }
 
     struct AssistantTurn: Identifiable, Codable, Hashable {

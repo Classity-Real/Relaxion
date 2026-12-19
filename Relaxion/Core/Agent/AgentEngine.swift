@@ -128,6 +128,13 @@ final class AgentEngine {
 
     // MARK: Prompt, history replay & tool definitions
 
+    /// Where `ChatViewModel` saves attached images (kept in sync by
+    /// convention — both sides live under Documents/attachments/).
+    static let attachmentsDirectory: URL = {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent("attachments", isDirectory: true)
+    }()
+
     private static func systemPrompt(repo: RepoRef?) -> String {
         var prompt = """
         You are Relaxion, a coding agent running natively on the user's iPhone. \
@@ -146,7 +153,17 @@ final class AgentEngine {
     private static func zenMessages(for turn: ChatTurn) -> [ZenChatMessage] {
         switch turn {
         case .user(let t):
-            return [.user(t.text)]
+            var message = ZenChatMessage.user(t.text)
+            let imageURLs = t.attachments.compactMap { attachment -> String? in
+                guard attachment.kind == .image else { return nil }
+                let url = Self.attachmentsDirectory.appendingPathComponent(attachment.fileName)
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return "data:image/jpeg;base64," + data.base64EncodedString()
+            }
+            if !imageURLs.isEmpty {
+                message.images = imageURLs
+            }
+            return [message]
         case .assistant(let t):
             // Replaying history: collapse text parts into one assistant
             // message and replay each completed tool call + its result as

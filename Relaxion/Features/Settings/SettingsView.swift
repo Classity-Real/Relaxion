@@ -20,8 +20,8 @@ struct SettingsView: View {
                     if let credential = environment.credentials.openCode {
                         LabeledRow(label: "Status", value: "Signed in")
                         LabeledRow(label: "Key", value: masked(credential.apiKey))
-                        Button(role: .destructive) { showDisconnectOpenCode = true } label: {
-                            Text("Sign out")
+                        Button { showDisconnectOpenCode = true } label: {
+                            Text("Sign out").foregroundStyle(Theme.danger)
                         }
                     } else {
                         LabeledRow(label: "Status", value: "Using free models")
@@ -165,8 +165,8 @@ struct SettingsView: View {
                 Section("GitHub") {
                     if let gitHub = environment.credentials.gitHub {
                         LabeledRow(label: "Account", value: gitHub.username)
-                        Button(role: .destructive) { environment.credentials.signOutGitHub() } label: {
-                            Text("Disconnect")
+                        Button { environment.credentials.signOutGitHub() } label: {
+                            Text("Disconnect").foregroundStyle(Theme.danger)
                         }
                     } else {
                         SecureField("Personal access token", text: $gitHubToken)
@@ -213,7 +213,7 @@ struct SettingsView: View {
                 }
             }
             .confirmationDialog("Disconnect your OpenCode account?", isPresented: $showDisconnectOpenCode, titleVisibility: .visible) {
-                Button("Disconnect", role: .destructive) {
+                Button("Disconnect") {
                     environment.credentials.signOutOpenCode()
                     dismiss()
                 }
