@@ -23,6 +23,21 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      # MLX compiles Metal shaders, and Xcode 26 no longer bundles the
+      # Metal toolchain — without this the build dies with
+      # "cannot execute tool 'metal' due to missing Metal Toolchain".
+      - name: Ensure Metal Toolchain
+        run: |
+          if ! xcodebuild -showComponent MetalToolchain >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+
+      # -skipPackagePluginValidation / -skipMacroValidation are
+      # required: mlx-swift (>= 0.31.5) ships the CudaBuild build-tool
+      # plugin, and headless xcodebuild cannot answer Xcode's
+      # interactive "Trust & Enable" prompt — without the flags it
+      # fails at 'Validate plug-in "CudaBuild" in package "mlx-swift"'
+      # before compiling anything (exit 65, no compiler error).
       - name: Build archive (unsigned)
         run: |
           xcodebuild archive \
@@ -31,6 +46,8 @@ jobs:
             -configuration Release \
             -archivePath build/Relaxion.xcarchive \
             -destination 'generic/platform=iOS' \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

@@ -118,6 +118,13 @@ newer macOS/Xcode than the CI runner has — see the note in
 Requests Relaxion makes: `opencode.ai` / `api.github.com` over HTTPS,
 plus a one-time weights download per on-device model from
 `huggingface.co`. On-device inference itself needs no network at all.
+Command-line builds additionally need the Metal Toolchain
+(`xcodebuild -downloadComponent MetalToolchain` — MLX compiles shaders
+and Xcode 26 no longer bundles it) and `-skipPackagePluginValidation
+-skipMacroValidation` on the `xcodebuild` invocation (mlx-swift's
+`CudaBuild` plugin can't prompt interactively in CI; opening the
+project in Xcode.app and trusting the plug-in once is the GUI
+equivalent).
 
 ## CI build (no Mac required to produce an .ipa)
 
