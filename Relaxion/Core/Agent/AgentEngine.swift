@@ -397,6 +397,8 @@ private final class TurnPartsBuilder {
         onToolCall: @MainActor (TurnPart.ToolCall) -> Void
     ) {
         switch event {
+        case .textDelta:
+            break // handled by apply/applyThinking, never routed here
         case .toolCallStarted(let request):
             let call = TurnPart.ToolCall(
                 id: request.id,
