@@ -96,8 +96,8 @@ struct LocalMLXProvider: LLMProvider {
             parameters: tool.parameters.map { parameter -> ToolParameter in
                 let type: ToolParameterType = parameter.type == .integer ? .int : .string
                 return parameter.required
-                    ? .required(name: parameter.name, type: type, description: parameter.description)
-                    : .optional(name: parameter.name, type: type, description: parameter.description)
+                    ? .required(parameter.name, type: type, description: parameter.description)
+                    : .optional(parameter.name, type: type, description: parameter.description)
             },
             handler: { _ in "" }
         )
