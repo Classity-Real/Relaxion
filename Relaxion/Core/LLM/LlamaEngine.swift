@@ -127,7 +127,7 @@ actor LlamaEngine {
             fillBatch(&batch, tokens: tokens, range: index..<end, startPos: pos, logitsOnLastTokenOfPrompt: tokens.count - 1)
             pos += Int32(end - index)
             batch.n_tokens = Int32(end - index)
-            let rc = llama_decode(loaded.ctx, &batch)
+            let rc = llama_decode(loaded.ctx, batch)
             guard rc == 0 else { throw LlamaError.decodeFailed(rc) }
             index = end
         }
@@ -157,7 +157,7 @@ actor LlamaEngine {
             fillBatch(&batch, tokens: [token], range: 0..<1, startPos: pos, logitsOnLastTokenOfPrompt: 0)
             pos += 1
             batch.n_tokens = 1
-            let rc = llama_decode(loaded.ctx, &batch)
+            let rc = llama_decode(loaded.ctx, batch)
             guard rc == 0 else { throw LlamaError.decodeFailed(rc) }
         }
 
@@ -189,7 +189,7 @@ actor LlamaEngine {
         }
     }
 
-    private func makeSampler() throws -> OpaquePointer {
+    private func makeSampler() throws -> UnsafeMutablePointer<llama_sampler> {
         guard let chain = llama_sampler_chain_init(llama_sampler_chain_default_params()) else {
             throw LlamaError.samplerInitFailed
         }
