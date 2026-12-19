@@ -49,8 +49,14 @@ struct LocalMLXProvider: LLMProvider {
             }
         )
 
+        var splitter = ThinkTagSplitter()
         for try await chunk in session.streamResponse(to: prompt) {
-            await onEvent(.textDelta(chunk))
+            for piece in splitter.push(chunk) {
+                await onEvent(piece)
+            }
+        }
+        for piece in splitter.flush() {
+            await onEvent(piece)
         }
     }
 
@@ -110,5 +116,68 @@ struct LocalMLXProvider: LLMProvider {
             return "{}"
         }
         return json
+    }
+}
+
+/// Splits a model's raw streamed text into visible reply text and inline
+/// `<think>...</think>` chain-of-thought. Qwen3 (and other reasoning
+/// models) write their actual thinking inline in the response text by
+/// default — without this, that whole internal monologue showed up
+/// verbatim as the "reply," which is what made the model look like it
+/// was just dumping raw thoughts instead of answering. Reasoning now
+/// routes to a `.thinking` part (a collapsible aside in the UI) via
+/// `ProviderEvent.reasoningDelta`, and only the real answer becomes the
+/// visible reply.
+///
+/// Handles a tag split across two stream chunks (e.g. "<th" then "ink>")
+/// by holding back a trailing partial marker prefix until more text
+/// arrives, the same technique `LlamaProvider`'s tool-call holdback uses.
+private struct ThinkTagSplitter {
+    private static let open = "<think>"
+    private static let close = "</think>"
+
+    private var held = ""
+    private var insideThink = false
+
+    mutating func push(_ piece: String) -> [ProviderEvent] {
+        held += piece
+        var events: [ProviderEvent] = []
+        while true {
+            let marker = insideThink ? Self.close : Self.open
+            if let range = held.range(of: marker) {
+                let before = String(held[..<range.lowerBound])
+                if !before.isEmpty {
+                    events.append(insideThink ? .reasoningDelta(before) : .textDelta(before))
+                }
+                held = String(held[range.upperBound...])
+                insideThink.toggle()
+                continue
+            }
+            let holdFrom = Self.partialMatchStart(in: held, marker: marker)
+            let visible = String(held[..<holdFrom])
+            held = String(held[holdFrom...])
+            if !visible.isEmpty {
+                events.append(insideThink ? .reasoningDelta(visible) : .textDelta(visible))
+            }
+            break
+        }
+        return events
+    }
+
+    /// Whatever's left once the stream ends — mid-tag-looking text that
+    /// never completed is just shown as-is rather than dropped.
+    mutating func flush() -> [ProviderEvent] {
+        defer { held = "" }
+        guard !held.isEmpty else { return [] }
+        return [insideThink ? .reasoningDelta(held) : .textDelta(held)]
+    }
+
+    private static func partialMatchStart(in text: String, marker: String) -> String.Index {
+        var index = text.startIndex
+        while index < text.endIndex {
+            if marker.hasPrefix(String(text[index...])) { return index }
+            index = text.index(after: index)
+        }
+        return text.endIndex
     }
 }

@@ -71,6 +71,11 @@ struct ToolExecutionResult: Sendable, Equatable {
 
 enum ProviderEvent: Sendable {
     case textDelta(String)
+    /// A model's own inline chain-of-thought (e.g. Qwen3's `<think>...</think>`
+    /// preamble before its real answer) — kept separate from `textDelta` so
+    /// it renders as a distinct, collapsible "thinking" block instead of
+    /// appearing as part of the reply itself.
+    case reasoningDelta(String)
     case toolCallStarted(ToolCallRequest)
     case toolCallFinished(id: String, succeeded: Bool, summary: String)
 }

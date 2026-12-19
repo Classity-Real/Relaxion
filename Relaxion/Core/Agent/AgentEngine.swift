@@ -77,7 +77,7 @@ final class AgentEngine {
                 tools: Self.toolDefinitions,
                 executeTool: executeTool,
                 onEvent: { event in
-                    await builder.apply(event, onTextDelta: onTextDelta, onToolCall: onToolCall)
+                    await builder.apply(event, onTextDelta: onTextDelta, onThinkingDelta: onThinkingDelta, onToolCall: onToolCall)
                 }
             )
             return (builder.parts, nil)
@@ -243,7 +243,10 @@ final class AgentEngine {
         and git operation you perform goes through the GitHub API via your tools. \
         Be concise. When you change a file, write a clear, conventional commit message. \
         You also have web_fetch and web_search tools — use them to check documentation \
-        or look things up online instead of guessing.
+        or look things up online instead of guessing. You DO have real-time web access \
+        through these tools: if asked about something you're not certain of, a current \
+        event, or any fact worth checking, call web_search or web_fetch immediately. \
+        Never say you can't search or can't browse the web — you can, via those tools.
         """
         if let repo {
             prompt += "\n\nYou are working in \(repo.fullName) on branch \(repo.branch)."
@@ -357,6 +360,7 @@ private final class TurnPartsBuilder {
     func apply(
         _ event: ProviderEvent,
         onTextDelta: @MainActor (String) -> Void,
+        onThinkingDelta: @MainActor (String) -> Void,
         onToolCall: @MainActor (TurnPart.ToolCall) -> Void
     ) {
         switch event {
@@ -367,28 +371,41 @@ private final class TurnPartsBuilder {
                 parts.append(.text(delta))
             }
             onTextDelta(delta)
+        case .reasoningDelta(let delta):
+            // A model's own inline chain-of-thought during the main pass
+            // (not the separate thinking-mode research pre-pass) still
+            // lands in a `.thinking` part, so it renders as a collapsible
+            // aside instead of raw text mixed into the reply.
+            appendThinking(delta)
+            onThinkingDelta(delta)
         case .toolCallStarted, .toolCallFinished:
             applyToolEvent(event, onToolCall: onToolCall)
         }
     }
 
-    /// Same event flow as `apply`, but text lands in `.thinking`
-    /// parts (the research pass) instead of the reply text.
+    /// Same event flow as `apply`, but *all* text (both `textDelta` and
+    /// `reasoningDelta`) lands in `.thinking` parts — this is the
+    /// dedicated research pass itself, so there's no separate reply
+    /// channel to keep it out of.
     func applyThinking(
         _ event: ProviderEvent,
         onThinkingDelta: @MainActor (String) -> Void,
         onToolCall: @MainActor (TurnPart.ToolCall) -> Void
     ) {
         switch event {
-        case .textDelta(let delta):
-            if case .thinking(let existing) = parts.last {
-                parts[parts.count - 1] = .thinking(existing + delta)
-            } else {
-                parts.append(.thinking(delta))
-            }
+        case .textDelta(let delta), .reasoningDelta(let delta):
+            appendThinking(delta)
             onThinkingDelta(delta)
         case .toolCallStarted, .toolCallFinished:
             applyToolEvent(event, onToolCall: onToolCall)
+        }
+    }
+
+    private func appendThinking(_ delta: String) {
+        if case .thinking(let existing) = parts.last {
+            parts[parts.count - 1] = .thinking(existing + delta)
+        } else {
+            parts.append(.thinking(delta))
         }
     }
 
@@ -397,7 +414,7 @@ private final class TurnPartsBuilder {
         onToolCall: @MainActor (TurnPart.ToolCall) -> Void
     ) {
         switch event {
-        case .textDelta:
+        case .textDelta, .reasoningDelta:
             break // handled by apply/applyThinking, never routed here
         case .toolCallStarted(let request):
             let call = TurnPart.ToolCall(

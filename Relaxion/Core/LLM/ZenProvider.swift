@@ -44,6 +44,10 @@ struct ZenProvider: LLMProvider {
                     onTextDelta: { delta in
                         emittedTextThisRound.value = true
                         await onEvent(.textDelta(delta))
+                    },
+                    onReasoningDelta: { delta in
+                        emittedTextThisRound.value = true
+                        await onEvent(.reasoningDelta(delta))
                     }
                 )
 
@@ -84,7 +88,8 @@ struct ZenProvider: LLMProvider {
     private func streamOnce(
         messages: [ZenChatMessage],
         tools: [ZenToolSpec],
-        onTextDelta: @escaping @Sendable (String) async -> Void
+        onTextDelta: @escaping @Sendable (String) async -> Void,
+        onReasoningDelta: @escaping @Sendable (String) async -> Void
     ) async throws -> (text: String, toolCalls: [AccumulatedToolCall], finishReason: String?) {
         var text = ""
         var toolCallsByIndex: [Int: AccumulatedToolCall] = [:]
@@ -95,6 +100,8 @@ struct ZenProvider: LLMProvider {
             case .textDelta(let delta):
                 text += delta
                 await onTextDelta(delta)
+            case .reasoningDelta(let delta):
+                await onReasoningDelta(delta)
             case .toolCallDelta(let index, let id, let name, let argumentsDelta):
                 var call = toolCallsByIndex[index] ?? AccumulatedToolCall()
                 if let id { call.id = id }

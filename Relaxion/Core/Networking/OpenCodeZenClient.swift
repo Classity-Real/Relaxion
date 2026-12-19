@@ -107,6 +107,12 @@ struct OpenCodeZenClient {
     /// One SSE-streamed OpenAI-compatible delta chunk.
     enum StreamEvent {
         case textDelta(String)
+        /// A reasoning-model's inline chain-of-thought, streamed under
+        /// `delta.reasoning` instead of `delta.content` (DeepSeek R1 and
+        /// other free OpenRouter variants do this). Kept separate so
+        /// callers can show it as a distinct "thinking" aside rather than
+        /// mixing it into the visible reply.
+        case reasoningDelta(String)
         case toolCallDelta(index: Int, id: String?, name: String?, argumentsDelta: String?)
         case finished(reason: String?)
     }
@@ -169,7 +175,7 @@ struct OpenCodeZenClient {
                         // before hitting a length/stop cutoff would otherwise
                         // produce a turn with no visible output whatsoever.
                         if let reasoning = choice.delta.reasoning, !reasoning.isEmpty {
-                            continuation.yield(.textDelta(reasoning))
+                            continuation.yield(.reasoningDelta(reasoning))
                         }
                         for call in choice.delta.tool_calls ?? [] {
                             continuation.yield(.toolCallDelta(
