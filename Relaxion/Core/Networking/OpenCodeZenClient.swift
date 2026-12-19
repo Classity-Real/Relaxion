@@ -19,17 +19,25 @@ import Foundation
 struct OpenCodeZenClient {
     static let baseURL = URL(string: "https://opencode.ai/inference")!
 
+    /// Full chat-completions endpoint for OpenCode Zen. Custom
+    /// OpenAI-compatible providers (Settings → Providers) pass their
+    /// own endpoint through the initializer instead.
+    static let zenEndpoint = URL(string: "https://opencode.ai/inference/openai/v1/chat/completions")!
+
     /// The anonymous credential opencode's own CLI falls back to when no
     /// real API key is configured. Using it needs no account at all —
     /// it's hardcoded in opencode's source, not a secret issued per user.
     static let publicAPIKey = "public"
 
     let apiKey: String
+    /// Full `/chat/completions` URL this client posts to.
+    let endpoint: URL
     private let session: URLSession
 
-    init(apiKey: String, session: URLSession = .shared) {
+    init(apiKey: String, session: URLSession = .shared, endpoint: URL = OpenCodeZenClient.zenEndpoint) {
         self.apiKey = apiKey
         self.session = session
+        self.endpoint = endpoint
     }
 
     /// True when this client is using the anonymous "public" credential
@@ -120,7 +128,7 @@ struct OpenCodeZenClient {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var request = URLRequest(url: Self.baseURL.appendingPathComponent("openai/v1/chat/completions"))
+                    var request = URLRequest(url: endpoint)
                     request.httpMethod = "POST"
                     request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")

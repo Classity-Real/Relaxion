@@ -5,30 +5,52 @@ struct SessionListView: View {
     @State private var showSettings = false
     @State private var showNewSession = false
     @State private var navigationPath: [AgentSession] = []
+    @State private var renameTarget: AgentSession?
+    @State private var renameDraft = ""
+    @State private var showRename = false
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
-            List {
-                ForEach(environment.sessions.sessions) { session in
-                    NavigationLink(value: session) {
-                        SessionRow(session: session)
-                    }
-                    .listRowBackground(Theme.background)
-                    .listRowSeparatorTint(Theme.separator)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            environment.sessions.delete(session)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                List {
+                    ForEach(environment.sessions.sessions) { session in
+                        NavigationLink(value: session) {
+                            SessionRow(session: session)
                         }
-                        .tint(Theme.surfaceRaised)
+                        .listRowBackground(Theme.background)
+                        .listRowSeparatorTint(Theme.separator)
+                        .contextMenu {
+                            Button { beginRename(session) } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                environment.sessions.delete(session)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button {
+                                beginRename(session)
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            .tint(Theme.surfaceRaised)
+                            Button(role: .destructive) {
+                                environment.sessions.delete(session)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            .tint(Theme.surfaceRaised)
+                        }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .background(Theme.background)
-            .navigationTitle("Sessions")
+            .navigationTitle("")
             .navigationDestination(for: AgentSession.self) { session in
                 ChatView(viewModel: ChatViewModel(session: session, environment: environment))
             }
@@ -43,6 +65,15 @@ struct SessionListView: View {
             .overlay {
                 if environment.sessions.sessions.isEmpty { emptyState }
             }
+            .alert("Rename Session", isPresented: $showRename) {
+                TextField("Title", text: $renameDraft)
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") {
+                    if let renameTarget {
+                        environment.sessions.rename(renameTarget, title: renameDraft)
+                    }
+                }
+            }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showNewSession) {
                 NewSessionSheet { session in
@@ -51,6 +82,30 @@ struct SessionListView: View {
                 }
             }
         }
+    }
+
+    /// Code-font wordmark — the home screen's title treatment
+    /// (replaces the plain navigation title).
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("RELAXION")
+                .font(.system(size: 26, weight: .heavy, design: .monospaced))
+                .tracking(3)
+                .foregroundStyle(Theme.textPrimary)
+            Text("ON-DEVICE CODING AGENT")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .tracking(2)
+                .foregroundStyle(Theme.textTertiary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+    }
+
+    private func beginRename(_ session: AgentSession) {
+        renameTarget = session
+        renameDraft = session.title
+        showRename = true
     }
 
     private var emptyState: some View {

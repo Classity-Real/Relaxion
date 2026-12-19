@@ -16,11 +16,19 @@ final class SessionStore: ObservableObject {
         load()
     }
 
-    func createSession(repo: RepoRef? = nil, model: String) -> AgentSession {
-        let session = AgentSession(repo: repo, model: model)
+    func createSession(repo: RepoRef? = nil, model: String, thinkingMode: Bool = false) -> AgentSession {
+        let session = AgentSession(repo: repo, model: model, thinkingMode: thinkingMode)
         sessions.insert(session, at: 0)
         save()
         return session
+    }
+
+    func rename(_ session: AgentSession, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = sessions.firstIndex(where: { $0.id == session.id }) else { return }
+        sessions[index].title = trimmed
+        sessions[index].updatedAt = Date()
+        save()
     }
 
     func delete(_ session: AgentSession) {

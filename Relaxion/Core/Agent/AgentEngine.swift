@@ -26,7 +26,9 @@ final class AgentEngine {
     func run(
         history: [ChatTurn],
         repo: RepoRef?,
+        thinkingMode: Bool,
         onTextDelta: @escaping @MainActor (String) -> Void,
+        onThinkingDelta: @escaping @MainActor (String) -> Void,
         onToolCall: @escaping @MainActor (TurnPart.ToolCall) -> Void
     ) async -> (parts: [TurnPart], error: String?) {
         let messages = history.flatMap(Self.zenMessages(for:))
@@ -38,8 +40,39 @@ final class AgentEngine {
 
         let builder = TurnPartsBuilder()
         do {
+            var mainSystemPrompt = Self.systemPrompt(repo: repo)
+
+            if thinkingMode {
+                // Research pass first: read-only tools + web only, plan
+                // streamed into a .thinking part, then injected into
+                // the main pass as instructions.
+                let planExecute: @Sendable (ToolCallRequest) async -> ToolExecutionResult = { request in
+                    guard Self.readOnlyToolNames.contains(request.name) else {
+                        return ToolExecutionResult(
+                            succeeded: false,
+                            summary: "Write tools are disabled during thinking mode — research and plan only."
+                        )
+                    }
+                    return await executeTool(request)
+                }
+                let planTools = Self.toolDefinitions.filter { Self.readOnlyToolNames.contains($0.name) }
+                try await provider.streamTurn(
+                    systemPrompt: Self.thinkingSystemPrompt(repo: repo),
+                    messages: messages,
+                    tools: planTools,
+                    executeTool: planExecute,
+                    onEvent: { event in
+                        await builder.applyThinking(event, onThinkingDelta: onThinkingDelta, onToolCall: onToolCall)
+                    }
+                )
+                let plan = builder.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !plan.isEmpty {
+                    mainSystemPrompt += "\n\nThinking-mode plan produced before this turn — follow it:\n" + plan
+                }
+            }
+
             try await provider.streamTurn(
-                systemPrompt: Self.systemPrompt(repo: repo),
+                systemPrompt: mainSystemPrompt,
                 messages: messages,
                 tools: Self.toolDefinitions,
                 executeTool: executeTool,
@@ -52,6 +85,44 @@ final class AgentEngine {
             return (builder.parts, error.localizedDescription)
         }
     }
+
+    /// One-word-ish session title from the first user message, asked
+    /// of the session's own model (cheap, runs once per session).
+    /// Returns nil on any failure — callers fall back to a heuristic.
+    func suggestTitle(firstUserMessage: String) async -> String? {
+        final class Box: @unchecked Sendable { var text = "" }
+        let box = Box()
+        let prompt = "Write a short title (at most 6 words, no quotes, no preamble) for a coding session whose first message is:\n\"\(firstUserMessage)\""
+        do {
+            try await provider.streamTurn(
+                systemPrompt: "You name coding sessions. Reply with ONLY the title.",
+                messages: [.user(prompt)],
+                tools: [],
+                executeTool: { _ in ToolExecutionResult(succeeded: false, summary: "") },
+                onEvent: { event in
+                    if case .textDelta(let delta) = event {
+                        box.text += delta
+                    }
+                }
+            )
+        } catch {
+            return nil
+        }
+        let cleaned = box.text
+            .split(separator: "\n", maxSplits: 1).first
+            .map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !cleaned.isEmpty else { return nil }
+        return String(cleaned.prefix(60))
+    }
+
+    /// Tools the thinking (research) pass may use: everything
+    /// read-only, nothing that writes.
+    private static let readOnlyToolNames: Set<String> = [
+        "git_read_file", "git_list_files", "git_log", "git_diff", "web_fetch", "web_search",
+    ]
 
     // MARK: Tool execution (shared by every provider)
 
@@ -67,13 +138,28 @@ final class AgentEngine {
             ToolExecutionResult(succeeded: true, summary: summary)
         }
 
+        let arguments = (try? JSONSerialization.jsonObject(with: Data(call.argumentsJSON.utf8))) as? [String: Any] ?? [:]
+
+        // Web tools need neither GitHub nor a repo.
+        if call.name == "web_fetch" || call.name == "web_search" {
+            do {
+                if call.name == "web_fetch" {
+                    let url = try require(arguments, "url")
+                    return success(try await WebService.fetchText(urlString: url))
+                }
+                let query = try require(arguments, "query")
+                return success(try await WebService.search(query: query))
+            } catch {
+                return failure(error.localizedDescription)
+            }
+        }
+
         guard let github else {
             return failure("No GitHub account connected. Connect one in Settings to let me touch a repository.")
         }
         guard let repo else {
             return failure(AgentToolError.missingRepo.localizedDescription)
         }
-        let arguments = (try? JSONSerialization.jsonObject(with: Data(call.argumentsJSON.utf8))) as? [String: Any] ?? [:]
 
         do {
             switch call.name {
@@ -135,12 +221,29 @@ final class AgentEngine {
         return documents.appendingPathComponent("attachments", isDirectory: true)
     }()
 
+    /// System prompt for the thinking (research) pass: understand the
+    /// request, inspect what's relevant, end with an actionable plan.
+    private static func thinkingSystemPrompt(repo: RepoRef?) -> String {
+        var prompt = systemPrompt(repo: repo)
+        prompt += """
+
+        THINKING MODE: Before the real answer, research this request. Use the \
+        read-only tools (git_read_file, git_list_files, git_log, git_diff, web_fetch, \
+        web_search) to inspect the repository and, when helpful, external \
+        documentation. Then write a concise plan: what you found, what you will \
+        change, and in what order. Do not write files in this pass — planning only.
+        """
+        return prompt
+    }
+
     private static func systemPrompt(repo: RepoRef?) -> String {
         var prompt = """
         You are Relaxion, a coding agent running natively on the user's iPhone. \
         You have no shell and no local filesystem — every file read, file edit, \
         and git operation you perform goes through the GitHub API via your tools. \
-        Be concise. When you change a file, write a clear, conventional commit message.
+        Be concise. When you change a file, write a clear, conventional commit message. \
+        You also have web_fetch and web_search tools — use them to check documentation \
+        or look things up online instead of guessing.
         """
         if let repo {
             prompt += "\n\nYou are working in \(repo.fullName) on branch \(repo.branch)."
@@ -224,6 +327,12 @@ final class AgentEngine {
         tool("git_create_branch", "Create a new branch.", [
             ("name", .string, "New branch name.", true),
             ("from", .string, "Ref to branch from (defaults to the session's branch).", false)
+        ]),
+        tool("web_fetch", "Fetch a web page by URL and read its text — documentation, API references, articles.", [
+            ("url", .string, "Full URL to fetch, e.g. https://developer.apple.com/documentation/swiftui", true)
+        ]),
+        tool("web_search", "Search the web (DuckDuckGo instant answers) and return summaries with links.", [
+            ("query", .string, "Search query.", true)
         ])
     ]
 }
@@ -236,6 +345,14 @@ final class AgentEngine {
 @MainActor
 private final class TurnPartsBuilder {
     private(set) var parts: [TurnPart] = []
+
+    /// All thinking-mode plan text accumulated so far.
+    var thinkingText: String {
+        parts.compactMap { part -> String? in
+            if case .thinking(let s) = part { return s }
+            return nil
+        }.joined()
+    }
 
     func apply(
         _ event: ProviderEvent,
@@ -250,7 +367,36 @@ private final class TurnPartsBuilder {
                 parts.append(.text(delta))
             }
             onTextDelta(delta)
+        case .toolCallStarted, .toolCallFinished:
+            applyToolEvent(event, onToolCall: onToolCall)
+        }
+    }
 
+    /// Same event flow as `apply`, but text lands in `.thinking`
+    /// parts (the research pass) instead of the reply text.
+    func applyThinking(
+        _ event: ProviderEvent,
+        onThinkingDelta: @MainActor (String) -> Void,
+        onToolCall: @MainActor (TurnPart.ToolCall) -> Void
+    ) {
+        switch event {
+        case .textDelta(let delta):
+            if case .thinking(let existing) = parts.last {
+                parts[parts.count - 1] = .thinking(existing + delta)
+            } else {
+                parts.append(.thinking(delta))
+            }
+            onThinkingDelta(delta)
+        case .toolCallStarted, .toolCallFinished:
+            applyToolEvent(event, onToolCall: onToolCall)
+        }
+    }
+
+    private func applyToolEvent(
+        _ event: ProviderEvent,
+        onToolCall: @MainActor (TurnPart.ToolCall) -> Void
+    ) {
+        switch event {
         case .toolCallStarted(let request):
             let call = TurnPart.ToolCall(
                 id: request.id,

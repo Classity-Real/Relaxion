@@ -18,18 +18,27 @@ struct AgentSession: Identifiable, Codable, Hashable {
     /// The `local/` prefix keeps older persisted sessions (which only
     /// ever stored bare Zen ids) decoding unchanged.
     var model: String
+    /// Thinking mode: before answering, the engine runs a research/
+    /// planning pass (read-only tools + web) whose plan is shown as a
+    /// collapsible "thinking" block and injected into the main pass.
+    var thinkingMode: Bool
     var turns: [ChatTurn]
     var createdAt: Date
     var updatedAt: Date
 
-    init(id: UUID = UUID(), title: String = "New session", repo: RepoRef? = nil, model: String) {
+    init(id: UUID = UUID(), title: String = "New session", repo: RepoRef? = nil, model: String, thinkingMode: Bool = false) {
         self.id = id
         self.title = title
         self.repo = repo
         self.model = model
+        self.thinkingMode = thinkingMode
         turns = []
         createdAt = Date()
         updatedAt = Date()
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, repo, model, thinkingMode, turns, createdAt, updatedAt
     }
 
     var displayTitle: String {
@@ -168,15 +177,34 @@ enum ChatTurn: Identifiable, Codable, Hashable {
     }
 }
 
-/// A piece of an assistant turn — plain text, or a tool call Relaxion's
-/// `AgentEngine` executed against GitHub on the model's behalf.
+/// Custom decode so sessions persisted before thinking mode existed
+/// (no `thinkingMode` key) still load, as thinking-off.
+extension AgentSession {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        repo = try container.decodeIfPresent(RepoRef.self, forKey: .repo)
+        model = try container.decode(String.self, forKey: .model)
+        thinkingMode = try container.decodeIfPresent(Bool.self, forKey: .thinkingMode) ?? false
+        turns = try container.decode([ChatTurn].self, forKey: .turns)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+}
+
+/// A piece of an assistant turn — plain text, a thinking-mode plan,
+/// or a tool call Relaxion's `AgentEngine` executed on the model's
+/// behalf.
 enum TurnPart: Identifiable, Codable, Hashable {
     case text(String)
+    case thinking(String)
     case toolCall(ToolCall)
 
     var id: String {
         switch self {
         case .text(let s): return "text-\(s.hashValue)"
+        case .thinking(let s): return "thinking-\(s.hashValue)"
         case .toolCall(let c): return "tool-\(c.id)"
         }
     }

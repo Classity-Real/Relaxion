@@ -108,10 +108,12 @@ final class ChatViewModel: ObservableObject {
         runTask = Task { [weak self] in
             guard let self else { return }
             var streamedText = ""
+            var streamedThinking = ""
 
             let (parts, error) = await engine.run(
                 history: historySnapshot,
                 repo: repo,
+                thinkingMode: session.thinkingMode,
                 onTextDelta: { [weak self] delta in
                     guard let self else { return }
                     streamedText += delta
@@ -119,11 +121,19 @@ final class ChatViewModel: ObservableObject {
                         turn.parts = Self.mergingTextDelta(into: turn.parts, fullText: streamedText)
                     }
                 },
+                onThinkingDelta: { [weak self] delta in
+                    guard let self else { return }
+                    streamedThinking += delta
+                    self.updateAssistantTurn(id: assistantID) { turn in
+                        turn.parts = Self.mergingThinkingDelta(into: turn.parts, fullText: streamedThinking)
+                    }
+                },
                 onToolCall: { [weak self] call in
                     guard let self else { return }
                     // Text after a tool call is a new segment — don't
                     // merge it into the pre-tool text part.
                     streamedText = ""
+                    streamedThinking = ""
                     self.updateAssistantTurn(id: assistantID) { turn in
                         turn.parts = Self.upserting(call, into: turn.parts)
                     }
@@ -141,6 +151,7 @@ final class ChatViewModel: ObservableObject {
                 turn.error = error
             }
             self.persist()
+            self.maybeAutoTitle()
         }
     }
 
@@ -193,6 +204,64 @@ final class ChatViewModel: ObservableObject {
             parts.append(.toolCall(call))
         }
         return parts
+    }
+
+    private static func mergingThinkingDelta(into parts: [TurnPart], fullText: String) -> [TurnPart] {
+        var parts = parts
+        if case .thinking = parts.last {
+            parts[parts.count - 1] = .thinking(fullText)
+        } else {
+            parts.append(.thinking(fullText))
+        }
+        return parts
+    }
+
+    // MARK: Thinking toggle, rename, auto-title
+
+    func toggleThinking() {
+        var updated = session
+        updated.thinkingMode.toggle()
+        session = updated
+        persist()
+    }
+
+    func rename(to title: String) {
+        environment.sessions.rename(session, title: title)
+        if let stored = environment.sessions.sessions.first(where: { $0.id == session.id }) {
+            session = stored
+        }
+    }
+
+    /// After the first reply in a still-untitled session, let the
+    /// model name it (heuristic fallback). Fire-and-forget.
+    private func maybeAutoTitle() {
+        guard session.title.trimmingCharacters(in: .whitespacesAndNewlines) == "New session",
+              let firstUser = session.turns.first(where: {
+                  if case .user = $0 { return true }
+                  return false
+              }),
+              case .user(let userTurn) = firstUser else { return }
+
+        let engine = environment.makeEngine(model: session.model)
+        let firstText = userTurn.text
+        Task { [weak self] in
+            guard let self else { return }
+            let suggested = await engine.suggestTitle(firstUserMessage: firstText)
+            let title = suggested ?? Self.heuristicTitle(from: firstText)
+            guard let title, !title.isEmpty else { return }
+            // Don't clobber a name the user set in the meantime.
+            guard session.title.trimmingCharacters(in: .whitespacesAndNewlines) == "New session" else { return }
+            rename(to: title)
+        }
+    }
+
+    private static func heuristicTitle(from text: String) -> String? {
+        var words = text.split(separator: " ").prefix(7).joined(separator: " ")
+        guard !words.isEmpty else { return nil }
+        if words.count > 48 {
+            words = String(words.prefix(48)).trimmingCharacters(in: .whitespaces)
+        }
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 }
 

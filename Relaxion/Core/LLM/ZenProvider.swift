@@ -8,8 +8,10 @@ struct ZenProvider: LLMProvider {
     let client: OpenCodeZenClient
     let model: String
 
-    init(apiKey: String, model: String) {
-        client = OpenCodeZenClient(apiKey: apiKey)
+    /// `endpoint` defaults to OpenCode Zen; custom providers pass
+    /// their own OpenAI-compatible `/chat/completions` URL.
+    init(apiKey: String, model: String, endpoint: URL = OpenCodeZenClient.zenEndpoint) {
+        client = OpenCodeZenClient(apiKey: apiKey, endpoint: endpoint)
         self.model = model
     }
 

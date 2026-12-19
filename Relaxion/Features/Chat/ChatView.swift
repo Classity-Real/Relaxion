@@ -50,8 +50,10 @@ struct ChatView: View {
                 text: $viewModel.draft,
                 isBusy: viewModel.isBusy,
                 canSend: viewModel.canSend,
+                thinkingMode: viewModel.session.thinkingMode,
                 attachments: viewModel.pendingAttachments,
                 isFocused: $composerFocused,
+                onToggleThinking: { viewModel.toggleThinking() },
                 onRemoveAttachment: { viewModel.removePendingAttachment(id: $0) },
                 onAttachPhoto: { showPhotoPicker = true },
                 onAttachTextFile: { showTextFileImporter = true },
@@ -199,7 +201,7 @@ private struct TurnRow: View {
     var body: some View {
         switch turn {
         case .user(let t):
-            UserBubble(text: t.text, attachments: t.attachments)
+            UserBubble(text: t.text, attachments: t.attachments, createdAt: t.createdAt)
         case .assistant(let t):
             AssistantTurnView(turn: t)
         }
@@ -209,6 +211,7 @@ private struct TurnRow: View {
 private struct UserBubble: View {
     let text: String
     let attachments: [ChatAttachment]
+    let createdAt: Date
 
     private var imageAttachments: [ChatAttachment] {
         attachments.filter { $0.kind == .image }
@@ -257,6 +260,13 @@ private struct UserBubble: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(alignment: .bottomTrailing) {
+                Text(createdAt, style: .time)
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(Theme.textTertiary)
+                    .offset(y: 14)
+            }
+            .padding(.bottom, 12)
         }
     }
 }
@@ -266,8 +276,26 @@ private struct AssistantTurnView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            ThinkingLogo(isThinking: !turn.isFinished)
+            // Timeline rail: a hairline running down behind the avatars.
+            VStack(spacing: 0) {
+                ThinkingLogo(isThinking: !turn.isFinished)
+                Rectangle()
+                    .fill(Theme.separator)
+                    .frame(width: 1)
+                    .frame(maxHeight: .infinity)
+            }
+            .frame(width: 26)
+
             VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("Relaxion")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text(turn.createdAt, style: .time)
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+
                 if turn.parts.isEmpty && !turn.isFinished {
                     TypingDots()
                 }
@@ -360,9 +388,47 @@ private struct PartView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .textSelection(.enabled)
             }
+        case .thinking(let text):
+            if !text.isEmpty {
+                ThinkingPartView(text: text)
+            }
         case .toolCall(let call):
             ToolCallView(call: call)
         }
+    }
+}
+
+/// The thinking-mode research/plan block: muted, collapsible when long.
+private struct ThinkingPartView: View {
+    let text: String
+    @State private var expanded = false
+
+    private var isLong: Bool { text.count > 280 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Thinking", systemImage: "brain")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Theme.textSecondary)
+
+            Text(text)
+                .font(Theme.Font.subhead)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(expanded ? nil : 4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isLong {
+                Button(expanded ? "Show less" : "Show more") {
+                    withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+                }
+                .font(Theme.Font.caption)
+                .foregroundStyle(Theme.textPrimary)
+            }
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.separator, lineWidth: 1))
     }
 }
 
@@ -437,8 +503,10 @@ private struct Composer: View {
     @Binding var text: String
     let isBusy: Bool
     let canSend: Bool
+    let thinkingMode: Bool
     let attachments: [ChatViewModel.PendingAttachment]
     var isFocused: FocusState<Bool>.Binding
+    let onToggleThinking: () -> Void
     let onRemoveAttachment: (UUID) -> Void
     let onAttachPhoto: () -> Void
     let onAttachTextFile: () -> Void
@@ -463,6 +531,18 @@ private struct Composer: View {
             }
 
             HStack(alignment: .bottom, spacing: 9) {
+                Button(action: onToggleThinking) {
+                    Image(systemName: thinkingMode ? "brain.fill" : "brain")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(thinkingMode ? Theme.onAccent : Theme.textSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(thinkingMode ? Theme.accentFill : Theme.surfaceRaised, in: Circle())
+                }
+                .disabled(isBusy)
+                .opacity(isBusy ? 0.4 : 1)
+                .accessibilityLabel("Thinking mode")
+                .animation(.easeOut(duration: 0.2), value: thinkingMode)
+
                 Menu {
                     Button { onAttachPhoto() } label: {
                         Label("Photo Library", systemImage: "photo.on.rectangle")

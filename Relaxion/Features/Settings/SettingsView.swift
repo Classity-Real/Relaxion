@@ -13,6 +13,8 @@ struct SettingsView: View {
     @State private var isVerifyingOpenCode = false
     @State private var openCodeError: String?
 
+    @State private var showAddProvider = false
+
     var body: some View {
         NavigationStack {
             Form {
@@ -53,6 +55,39 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("OpenCode")
+                }
+                .listRowBackground(Theme.surface)
+
+                Section {
+                    if environment.providers.providers.isEmpty {
+                        Text("No custom providers yet. Add any OpenAI-compatible endpoint — OpenAI, OpenRouter, LM Studio, Ollama on your LAN — and its models appear in the new-session picker.")
+                            .font(Theme.Font.subhead)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    ForEach(environment.providers.providers) { provider in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(provider.name)
+                                    .font(Theme.Font.body)
+                                    .foregroundStyle(Theme.textPrimary)
+                                Text("\(provider.hostLabel) · \(provider.models.count) model\(provider.models.count == 1 ? "" : "s")")
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            Spacer()
+                            Button {
+                                environment.providers.delete(id: provider.id)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(Theme.danger)
+                            }
+                        }
+                    }
+                    Button { showAddProvider = true } label: {
+                        Label("Add Provider", systemImage: "plus")
+                    }
+                } header: {
+                    Text("Custom Providers")
                 }
                 .listRowBackground(Theme.surface)
 
@@ -212,6 +247,9 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showAddProvider) {
+                AddProviderView()
+            }
             .confirmationDialog("Disconnect your OpenCode account?", isPresented: $showDisconnectOpenCode, titleVisibility: .visible) {
                 Button("Disconnect") {
                     environment.credentials.signOutOpenCode()
@@ -269,6 +307,146 @@ struct SettingsView: View {
         }
         struct UserResponse: Decodable { let login: String }
         return try JSONDecoder().decode(UserResponse.self, from: data).login
+    }
+}
+
+/// Add a custom OpenAI-compatible provider: endpoint + key, fetch
+/// its model list (or type ids manually), pick which models to expose
+/// in the new-session picker. Saved to the Keychain via ProviderStore.
+private struct AddProviderView: View {
+    @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var baseURL = ""
+    @State private var apiKey = ""
+    @State private var fetchedModels: [String] = []
+    @State private var selectedModels: Set<String> = []
+    @State private var manualModels = ""
+    @State private var isFetching = false
+    @State private var fetchError: String?
+
+    private var manualList: [String] {
+        manualModels.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+            && !baseURL.trimmingCharacters(in: .whitespaces).isEmpty
+            && (!selectedModels.isEmpty || !manualList.isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Provider") {
+                    TextField("Name (e.g. OpenRouter)", text: $name)
+                    TextField("Base URL (e.g. https://api.openai.com/v1)", text: $baseURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("API key (optional for local servers)", text: $apiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Text("Any OpenAI-compatible endpoint works: OpenAI, Anthropic-compatible gateways, OpenRouter, LM Studio, Ollama (/v1), llama.cpp server…")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .listRowBackground(Theme.surface)
+
+                Section("Models") {
+                    Button {
+                        Task { await fetchModels() }
+                    } label: {
+                        HStack {
+                            if isFetching { ProgressView() }
+                            Text(fetchedModels.isEmpty ? "Fetch Models from Provider" : "Refetch Models")
+                        }
+                    }
+                    .disabled(isFetching || baseURL.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                    if let fetchError {
+                        Text(fetchError)
+                            .font(Theme.Font.subhead)
+                            .foregroundStyle(Theme.danger)
+                    }
+
+                    if !fetchedModels.isEmpty {
+                        ForEach(fetchedModels, id: \.self) { modelID in
+                            Button {
+                                if selectedModels.contains(modelID) {
+                                    selectedModels.remove(modelID)
+                                } else {
+                                    selectedModels.insert(modelID)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: selectedModels.contains(modelID) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(selectedModels.contains(modelID) ? Theme.textPrimary : Theme.textTertiary)
+                                    Text(modelID)
+                                        .font(Theme.Font.body)
+                                        .foregroundStyle(Theme.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    TextField("…or type model ids, comma-separated", text: $manualModels, axis: .vertical)
+                        .font(Theme.Font.mono)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .listRowBackground(Theme.surface)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("Add Provider")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }.disabled(!canSave)
+                }
+            }
+        }
+    }
+
+    private func fetchModels() async {
+        isFetching = true
+        fetchError = nil
+        defer { isFetching = false }
+        do {
+            fetchedModels = try await ProviderStore.fetchModels(
+                baseURLString: baseURL,
+                apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            selectedModels = []
+            if fetchedModels.isEmpty {
+                fetchError = "The provider returned no models — type model ids manually below."
+            }
+        } catch {
+            fetchError = error.localizedDescription
+        }
+    }
+
+    private func save() {
+        let models = selectedModels.isEmpty ? manualList : fetchedModels.filter { selectedModels.contains($0) }
+        guard !models.isEmpty else { return }
+        environment.providers.add(CustomProvider(
+            id: UUID(),
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            baseURLString: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            models: models
+        ))
+        dismiss()
     }
 }
 
