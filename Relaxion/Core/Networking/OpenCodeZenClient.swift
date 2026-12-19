@@ -142,12 +142,34 @@ struct OpenCodeZenClient {
                             continuation.yield(.finished(reason: nil))
                             return
                         }
-                        guard let data = event.data.data(using: .utf8),
-                              let chunk = try? JSONDecoder().decode(ChatStreamChunk.self, from: data),
-                              let choice = chunk.choices.first else { return }
+                        guard let data = event.data.data(using: .utf8) else { return }
+                        guard let chunk = try? JSONDecoder().decode(ChatStreamChunk.self, from: data),
+                              let choice = chunk.choices.first else {
+                            // Some OpenAI-compatible gateways (OpenRouter among
+                            // them) answer with HTTP 200 and then put an error
+                            // *inside* the SSE stream instead of a non-2xx
+                            // status — e.g. "no instance available" or
+                            // "provider returned error" partway through. Left
+                            // unhandled, that chunk just fails to decode and
+                            // is silently dropped, so the turn ends with no
+                            // text and no error at all. Surface it instead.
+                            if let message = Self.extractInlineErrorMessage(from: data) {
+                                continuation.finish(throwing: APIError.streamError(message))
+                            }
+                            return
+                        }
 
                         if let content = choice.delta.content, !content.isEmpty {
                             continuation.yield(.textDelta(content))
+                        }
+                        // Reasoning-model deltas (DeepSeek R1 and others free
+                        // on OpenRouter stream their thinking here before any
+                        // `content`). Show it rather than silently waiting —
+                        // a model that only gets to finish its reasoning
+                        // before hitting a length/stop cutoff would otherwise
+                        // produce a turn with no visible output whatsoever.
+                        if let reasoning = choice.delta.reasoning, !reasoning.isEmpty {
+                            continuation.yield(.textDelta(reasoning))
                         }
                         for call in choice.delta.tool_calls ?? [] {
                             continuation.yield(.toolCallDelta(
@@ -181,6 +203,7 @@ struct OpenCodeZenClient {
         struct Choice: Decodable {
             struct Delta: Decodable {
                 let content: String?
+                let reasoning: String?
                 let tool_calls: [ToolCallDelta]?
             }
             struct ToolCallDelta: Decodable {
@@ -196,6 +219,18 @@ struct OpenCodeZenClient {
             let finish_reason: String?
         }
         let choices: [Choice]
+    }
+
+    /// Parses an SSE `data:` line that failed to decode as a normal
+    /// completion chunk, looking for the JSON error shapes OpenAI-compatible
+    /// gateways commonly smuggle into an otherwise-200 stream:
+    /// `{"error":{"message":...}}`, `{"error":"..."}`, `{"message":...}`.
+    private static func extractInlineErrorMessage(from data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let error = object["error"] as? [String: Any], let message = error["message"] as? String { return message }
+        if let error = object["error"] as? String { return error }
+        if let message = object["message"] as? String { return message }
+        return nil
     }
 
     private static func checkStatus(_ response: URLResponse, data: Data) throws {
@@ -295,6 +330,9 @@ struct JSONSchema: Encodable {
 enum APIError: LocalizedError {
     case server(status: Int, message: String?)
     case unauthorized
+    /// An error payload found inside an otherwise-200 SSE stream, rather
+    /// than a non-2xx HTTP status — see `extractInlineErrorMessage`.
+    case streamError(String)
 
     var errorDescription: String? {
         switch self {
@@ -305,6 +343,8 @@ enum APIError: LocalizedError {
             return message ?? "The server returned an error (\(status))."
         case .unauthorized:
             return "That API key was rejected. Check it in Settings."
+        case .streamError(let message):
+            return message
         }
     }
 }
