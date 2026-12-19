@@ -87,13 +87,31 @@ private struct LocalModelBanner: View {
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.surface)
+        } else if let fileName = session.ggufFileName, store.ggufLoadingID == fileName {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "cpu").foregroundStyle(Theme.accent)
+                    Text("Downloading on-device model (llama.cpp)… \(Int((store.ggufFraction ?? 0) * 100))%")
+                        .font(Theme.Font.subhead)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                ProgressView(value: store.ggufFraction ?? 0)
+                    .tint(Theme.accent)
+                Text("One-time download — afterwards this model runs fully on-device (CPU).")
+                    .font(Theme.Font.caption)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface)
         } else if session.isLocalModel, !DeviceSupport.supportsLocalMLX {
             // A local-model session on a device whose GPU can't run
             // MLX (created elsewhere / restored): warn instead of
             // letting the engine attempt a load that would crash.
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
-                Text("On-device models need an iPhone 12 or newer (A14+). Start a new session with a cloud model on this device.")
+                Text("MLX on-device models need an iPhone 12 or newer (A14+). Start a new session with a cloud model or the llama.cpp (CPU) model on this device.")
                     .font(Theme.Font.subhead)
                     .foregroundStyle(Theme.textSecondary)
             }

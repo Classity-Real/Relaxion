@@ -34,7 +34,10 @@ final class AppEnvironment: ObservableObject {
     /// credential opencode's own CLI uses for free models.
     func makeEngine(model: String) -> AgentEngine {
         let provider: any LLMProvider
-        if model.hasPrefix(AgentSession.localModelPrefix) {
+        if model.hasPrefix(AgentSession.ggufModelPrefix) {
+            let fileName = String(model.dropFirst(AgentSession.ggufModelPrefix.count))
+            provider = LlamaProvider(store: localModels, fileName: fileName)
+        } else if model.hasPrefix(AgentSession.localModelPrefix) {
             let hubID = String(model.dropFirst(AgentSession.localModelPrefix.count))
             provider = LocalMLXProvider(store: localModels, hubID: hubID)
         } else {

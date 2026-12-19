@@ -51,6 +51,33 @@ struct NewSessionSheet: View {
                 }
                 .listRowBackground(Theme.surface)
 
+                if !DeviceSupport.supportsLocalMLX {
+                    Section("Model — On-Device (llama.cpp)") {
+                        Picker("Model", selection: $selectedModel) {
+                            ForEach(GGUFModelCatalog.models) { model in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(model.displayName)
+                                        Text(model.sizeLabel)
+                                            .font(Theme.Font.caption)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    }
+                                    Spacer()
+                                    if environment.localModels.hasGGUF(model.fileName) {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
+                                    }
+                                }
+                                .tag(Optional(model.sessionModelID))
+                            }
+                        }
+                        .pickerStyle(.navigationLink)
+                        Text("For devices without MLX GPU support (pre-iPhone 12): runs the same class of model on CPU via llama.cpp. Slower than MLX, but fully on-device and offline after the one-time download.")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .listRowBackground(Theme.surface)
+                }
+
                 Section("Model — OpenCode Zen (cloud)") {
                     if isLoading {
                         ProgressView()
@@ -127,6 +154,9 @@ struct NewSessionSheet: View {
         // model below instead.
         if selectedModel == nil, DeviceSupport.supportsLocalMLX {
             selectedModel = LocalModelCatalog.defaultModel.sessionModelID
+        } else if selectedModel == nil, let gguf = GGUFModelCatalog.models.first {
+            // Pre-A14: MLX would crash; default to the CPU llama.cpp model.
+            selectedModel = gguf.sessionModelID
         }
         let apiKey = environment.credentials.openCode?.apiKey ?? OpenCodeZenClient.publicAPIKey
         do {

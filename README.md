@@ -22,8 +22,13 @@ etc.). That's gone. Relaxion now:
   Requires an **A14 GPU or newer (iPhone 12+, `apple7` family or
   higher)**: MLX's Metal kernels crash the process on A12/A13 GPUs
   (upstream `ml-explore/mlx-swift#526`), so the app checks
-  `supportsFamily(.apple7)` up front and disables on-device models
-  (with a plain error, never a crash) on older devices.
+  `supportsFamily(.apple7)` up front and never touches MLX on older
+  devices. Those devices use the second on-device backend instead:
+  **llama.cpp** (`mattt/llama.swift`, prebuilt XCFramework) running
+  the same model class from GGUF on **CPU** (`n_gpu_layers = 0`) —
+  slower, but fully local and works on any arm64 iPhone. Note the
+  llama.cpp XCFramework has no iOS Simulator slice, so the app builds
+  for physical devices only.
   [OpenCode Zen](https://opencode.ai/docs/zen) cloud models remain
   available as an alternative backend in the model picker
 - does every file read, file edit, and git operation through the **GitHub
@@ -51,7 +56,7 @@ Relaxion/
   App/              Entry point, dark-only theme tokens
   Core/
     Agent/          AgentEngine (the tool-calling loop) + GitHubService (its tools)
-    LLM/            ModelProvider protocol + ZenProvider (cloud) + LocalMLXProvider/LocalModelStore (on-device MLX)
+    LLM/            ModelProvider protocol + ZenProvider (cloud) + LocalMLXProvider (MLX, A14+) + LlamaProvider/LlamaEngine (llama.cpp GGUF, CPU — pre-A14)
     Auth/           Keychain storage for the OpenCode key + GitHub token
     Models/         AgentSession / ChatTurn / TurnPart — all local, nothing server-shaped
     Networking/      OpenCodeZenClient (REST + SSE), SSEClient (generic parser)

@@ -48,9 +48,27 @@ struct AgentSession: Identifiable, Codable, Hashable {
         return String(model.dropFirst(Self.localModelPrefix.count))
     }
 
+    /// Prefix marking `model` as a llama.cpp GGUF file (CPU-capable
+    /// on-device backend for pre-A14 GPUs), e.g.
+    /// `"gguf/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"`.
+    static let ggufModelPrefix = "gguf/"
+
+    var isGGUFModel: Bool { model.hasPrefix(Self.ggufModelPrefix) }
+
+    /// GGUF file name when `isGGUFModel`, else nil.
+    var ggufFileName: String? {
+        guard isGGUFModel else { return nil }
+        return String(model.dropFirst(Self.ggufModelPrefix.count))
+    }
+
     var displayModelName: String {
-        guard let hubID = localHubID else { return model }
-        return LocalModelCatalog.models.first { $0.hubID == hubID }?.displayName ?? hubID
+        if let hubID = localHubID {
+            return LocalModelCatalog.models.first { $0.hubID == hubID }?.displayName ?? hubID
+        }
+        if let fileName = ggufFileName {
+            return GGUFModelCatalog.models.first { $0.fileName == fileName }?.displayName ?? fileName
+        }
+        return model
     }
 
     /// `true` while the last turn is an assistant turn still being

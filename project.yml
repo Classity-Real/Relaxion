@@ -26,6 +26,14 @@ packages:
   mlx-swift-lm:
     url: https://github.com/ml-explore/mlx-swift-lm
     exactVersion: "2.31.3"
+  # llama.cpp (prebuilt XCFramework, llama.cpp v1.0.0/b12359) — the
+  # on-device backend for pre-A14 GPUs where MLX cannot run. CPU
+  # fallback (n_gpu_layers=0) works on any arm64 device. Note: the
+  # upstream XCFramework has no iOS Simulator slice, so the app only
+  # builds for physical devices (CI archives device-only anyway).
+  llama.swift:
+    url: https://github.com/mattt/llama.swift
+    exactVersion: "3.0.0"
 
 targets:
   Relaxion:
@@ -39,6 +47,8 @@ targets:
         product: MLXLLM
       - package: mlx-swift-lm
         product: MLXLMCommon
+      - package: llama.swift
+        product: LlamaSwift
     info:
       path: Relaxion/Resources/Info.plist
       properties:

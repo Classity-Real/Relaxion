@@ -114,6 +114,54 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.surface)
 
+                if !DeviceSupport.supportsLocalMLX {
+                    Section {
+                        ForEach(GGUFModelCatalog.models) { model in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(model.displayName)
+                                        Text(model.sizeLabel)
+                                            .font(Theme.Font.caption)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    }
+                                    Spacer()
+                                    if environment.localModels.hasGGUF(model.fileName)
+                                        && environment.localModels.ggufLoadingID != model.fileName {
+                                        Label("Downloaded", systemImage: "checkmark.circle.fill")
+                                            .font(Theme.Font.caption)
+                                            .foregroundStyle(Theme.success)
+                                    } else if environment.localModels.ggufLoadingID == model.fileName {
+                                        Text("Downloading…")
+                                            .font(Theme.Font.caption)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    } else {
+                                        Button("Download") {
+                                            Task { _ = try? await environment.localModels.downloadGGUF(model) }
+                                        }
+                                        .font(Theme.Font.subhead)
+                                    }
+                                }
+                                if environment.localModels.ggufLoadingID == model.fileName,
+                                   let fraction = environment.localModels.ggufFraction {
+                                    ProgressView(value: fraction)
+                                        .tint(Theme.accent)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        if let error = environment.localModels.errorMessage {
+                            Text(error).font(Theme.Font.subhead).foregroundStyle(Theme.danger)
+                        }
+                        Text("Runs on CPU via llama.cpp — the only on-device path on A12/A13 GPUs, where MLX's Metal kernels crash. Expect slower replies than MLX on newer devices.")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    } header: {
+                        Text("On-Device Model (llama.cpp)")
+                    }
+                    .listRowBackground(Theme.surface)
+                }
+
                 Section("GitHub") {
                     if let gitHub = environment.credentials.gitHub {
                         LabeledRow(label: "Account", value: gitHub.username)
