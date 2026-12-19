@@ -275,10 +275,11 @@ actor LlamaEngine {
                     cTemplate, cPtr.baseAddress, cMessages.count, true, nil, 0
                 )
                 guard needed >= 0 else { return nil }
-                var buffer = [CChar](repeating: 0, count: Int(needed) + 1)
+                let capacity = Int(needed) + 1
+                var buffer = [CChar](repeating: 0, count: capacity)
                 let written = buffer.withUnsafeMutableBufferPointer { bufPtr in
                     llama_chat_apply_template(
-                        cTemplate, cPtr.baseAddress, cMessages.count, true, bufPtr.baseAddress, Int32(buffer.count)
+                        cTemplate, cPtr.baseAddress, cMessages.count, true, bufPtr.baseAddress, Int32(capacity)
                     )
                 }
                 guard written >= 0 else { return nil }
