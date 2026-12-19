@@ -97,14 +97,34 @@ struct GGUFModelDecl: Identifiable, Hashable {
 }
 
 enum GGUFModelCatalog {
+    /// Ordered fastest-first: on pre-A14 (CPU-only) devices the first
+    /// entry is the picker default. Sizes are the GGUF files' sizes
+    /// on the Hub. The 0.5B/360M models decode roughly 3–4× faster
+    /// than the 1.5B on A12-class CPUs and use far less RAM — the
+    /// right trade on iPhone XR/XS-class hardware.
     static let models: [GGUFModelDecl] = [
+        GGUFModelDecl(
+            fileName: "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+            displayName: "Qwen2.5-Coder 0.5B (GGUF Q4_K_M)",
+            sizeLabel: "~490 MB download · CPU · fast",
+            remoteURL: URL(string: "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf")!
+        ),
+        GGUFModelDecl(
+            fileName: "smollm2-360m-instruct-q8_0.gguf",
+            displayName: "SmolLM2 360M (GGUF Q8_0)",
+            sizeLabel: "~390 MB download · CPU · fastest",
+            remoteURL: URL(string: "https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF/resolve/main/smollm2-360m-instruct-q8_0.gguf")!
+        ),
         GGUFModelDecl(
             fileName: "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
             displayName: "Qwen2.5-Coder 1.5B (GGUF Q4_K_M)",
-            sizeLabel: "~1.1 GB download · CPU",
+            sizeLabel: "~1.1 GB download · CPU · best quality",
             remoteURL: URL(string: "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf")!
-        )
+        ),
     ]
+
+    /// Picker default on pre-A14 devices.
+    static var defaultModel: GGUFModelDecl { models[0] }
 }
 
 @MainActor
@@ -216,8 +236,20 @@ final class LocalModelStore: ObservableObject {
     /// share one in-flight download.
     func downloadGGUF(_ model: GGUFModelDecl) async throws -> URL {
         let destination = ggufURL(for: model.fileName)
-        if hasGGUF(model.fileName) { return destination }
-        if let ggufTask { return try await ggufTask.value }
+        // Single-flight per file: share an in-flight download of the
+        // same model; wait out a different model's download, then
+        // start this one (never return another model's file).
+        while true {
+            if hasGGUF(model.fileName) { return destination }
+            if let ggufTask {
+                if ggufLoadingID == model.fileName {
+                    return try await ggufTask.value
+                }
+                _ = try? await ggufTask.value
+                continue
+            }
+            break
+        }
 
         ggufLoadingID = model.fileName
         ggufFraction = 0
