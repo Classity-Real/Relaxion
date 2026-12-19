@@ -21,6 +21,11 @@ struct NewSessionSheet: View {
         NavigationStack {
             Form {
                 Section("Model — On-Device") {
+                    if !DeviceSupport.supportsLocalMLX {
+                        Text("On-device models need an iPhone 12 or newer (A14 GPU or later). This device isn't supported by MLX — pick a cloud model below instead.")
+                            .font(Theme.Font.subhead)
+                            .foregroundStyle(Theme.danger)
+                    } else {
                     Picker("Model", selection: $selectedModel) {
                         ForEach(LocalModelCatalog.models) { model in
                             HStack {
@@ -42,6 +47,7 @@ struct NewSessionSheet: View {
                     Text("Runs entirely on your iPhone via MLX — no API key, nothing leaves the device. The first message downloads the model once; after that it works offline.")
                         .font(Theme.Font.caption)
                         .foregroundStyle(Theme.textSecondary)
+                    }
                 }
                 .listRowBackground(Theme.surface)
 
@@ -116,13 +122,18 @@ struct NewSessionSheet: View {
         isLoading = true
         defer { isLoading = false }
         // Default to the on-device model — it needs no key and no
-        // network once downloaded.
-        if selectedModel == nil {
+        // network once downloaded. On unsupported GPUs it would crash
+        // MLX, so there the default falls through to a free cloud
+        // model below instead.
+        if selectedModel == nil, DeviceSupport.supportsLocalMLX {
             selectedModel = LocalModelCatalog.defaultModel.sessionModelID
         }
         let apiKey = environment.credentials.openCode?.apiKey ?? OpenCodeZenClient.publicAPIKey
         do {
             models = try await OpenCodeZenClient(apiKey: apiKey).listModels()
+            if selectedModel == nil {
+                selectedModel = models.first(where: { $0.free == true })?.id ?? models.first?.id
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

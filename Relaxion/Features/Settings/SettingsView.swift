@@ -57,6 +57,15 @@ struct SettingsView: View {
                 .listRowBackground(Theme.surface)
 
                 Section {
+                    if !DeviceSupport.supportsLocalMLX {
+                        Text("On-device models need an iPhone 12 or newer (A14 GPU or later). This device's GPU isn't supported by MLX, so downloads are disabled here — cloud models still work.")
+                            .font(Theme.Font.subhead)
+                            .foregroundStyle(Theme.danger)
+                    } else if DeviceSupport.isLowMemory {
+                        Text("Heads up: this device has under 6 GB of RAM. iOS may terminate the app while a large model is loaded.")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
                     ForEach(LocalModelCatalog.models) { model in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -67,7 +76,11 @@ struct SettingsView: View {
                                         .foregroundStyle(Theme.textSecondary)
                                 }
                                 Spacer()
-                                if environment.localModels.isLoaded(model.hubID) {
+                                if !DeviceSupport.supportsLocalMLX {
+                                    Text("Unsupported")
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(Theme.danger)
+                                } else if environment.localModels.isLoaded(model.hubID) {
                                     Label("Loaded", systemImage: "checkmark.circle.fill")
                                         .font(Theme.Font.caption)
                                         .foregroundStyle(Theme.success)

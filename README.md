@@ -19,6 +19,11 @@ etc.). That's gone. Relaxion now:
   checkpoints (Qwen2.5-Coder 1.5B, Qwen3 1.7B/4B, 4-bit) are downloaded
   once from Hugging Face, cached on device, and then generate every
   token locally on the GPU — no server, no API key, works offline.
+  Requires an **A14 GPU or newer (iPhone 12+, `apple7` family or
+  higher)**: MLX's Metal kernels crash the process on A12/A13 GPUs
+  (upstream `ml-explore/mlx-swift#526`), so the app checks
+  `supportsFamily(.apple7)` up front and disables on-device models
+  (with a plain error, never a crash) on older devices.
   [OpenCode Zen](https://opencode.ai/docs/zen) cloud models remain
   available as an alternative backend in the model picker
 - does every file read, file edit, and git operation through the **GitHub

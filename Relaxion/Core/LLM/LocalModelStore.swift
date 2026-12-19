@@ -1,7 +1,31 @@
 import Combine
 import Foundation
+import Metal
 import MLXLLM
 import MLXLMCommon
+
+/// Hardware floor for on-device MLX inference.
+///
+/// MLX's Metal kernels require the `apple7` GPU family (A14 / iPhone 12
+/// and newer). On A12 (`apple5`, e.g. iPhone XS) and A13 (`apple6`,
+/// iPhone 11) the Metal compiler service dies compiling MLX kernels
+/// and MLX aborts the process with a fatal error — there is no
+/// catchable Swift error to recover from (upstream:
+/// ml-explore/mlx-swift#526, still open). So support is gated *before*
+/// MLX is ever touched: unsupported devices get a plain error and the
+/// cloud (Zen) models remain fully usable.
+enum DeviceSupport {
+    static var supportsLocalMLX: Bool {
+        MTLCreateSystemDefaultDevice()?.supportsFamily(.apple7) ?? false
+    }
+
+    /// Under ~6 GB RAM a resident 4-bit LLM risks an iOS jetsam kill
+    /// during generation. Warning only — the GPU gate above is the
+    /// hard stop.
+    static var isLowMemory: Bool {
+        ProcessInfo.processInfo.physicalMemory < 6_000_000_000
+    }
+}
 
 /// Owns the on-device MLX models: which one is loaded in memory, and
 /// downloading/loading a new one on first use.
@@ -76,6 +100,13 @@ final class LocalModelStore: ObservableObject {
     /// caller asking for a *different* model waits for the in-flight
     /// load, then loads its own (replacing the resident container).
     func container(for hubID: String) async throws -> ModelContainer {
+        // Hard gate, checked before any MLX code runs: on unsupported
+        // GPUs MLX does not throw — it aborts the process inside the
+        // Metal compiler (see DeviceSupport).
+        guard DeviceSupport.supportsLocalMLX else {
+            throw LocalModelError.unsupportedDevice
+        }
+
         while true {
             if hubID == loadedID, let container {
                 return container
@@ -133,11 +164,17 @@ final class LocalModelStore: ObservableObject {
 
 enum LocalModelError: LocalizedError {
     case loadFailed(hubID: String, detail: String)
+    /// This device's GPU can't run MLX at all (pre-A14) — see
+    /// `DeviceSupport`. Surfaced as a normal, catchable error so the
+    /// app keeps working with cloud models instead of crashing.
+    case unsupportedDevice
 
     var errorDescription: String? {
         switch self {
         case .loadFailed(let hubID, let detail):
             return "Couldn't load the on-device model (\(hubID)). The first load downloads it once — check your connection and try again. \(detail)"
+        case .unsupportedDevice:
+            return "On-device models need an iPhone 12 or newer (A14 GPU or later) — this device's GPU isn't supported by MLX. Use an OpenCode Zen cloud model in this session instead."
         }
     }
 }
